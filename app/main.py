@@ -4,7 +4,8 @@ Wraps three Taiwan government open datasets (all OGDL-Taiwan-1.0,
 commercial use + redistribution allowed with attribution):
   1. DGPA government work calendar (public holidays / make-up workdays)
   2. CWA 36-hour weather forecast by county/city (F-C0032-001)
-  3. CBC daily NTD/USD interbank closing rate (BP01D01en)
+  3. CBC daily NTD/USD interbank closing rate (current CBC table;
+     legacy BP01D01en dataset discontinued 2012, rejected if stale)
 
 Designed to sit behind the RapidAPI (Rapid/Nokia API Hub) gateway:
 requests are verified with the X-RapidAPI-Proxy-Secret header when
@@ -19,7 +20,10 @@ import csv
 import hmac
 import io
 import json
+import math
 import os
+import re
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -34,6 +38,28 @@ ALLOW_DIRECT = os.environ.get("ALLOW_DIRECT_ACCESS", "") == "1"  # local dev onl
 CWA_API_KEY = os.environ.get("CWA_API_KEY", "")          # free key, owner registers
 HOLIDAY_CSV_URL = os.environ.get("HOLIDAY_CSV_URL", "")  # DGPA CSV for current year
 DEMO_MODE = os.environ.get("DEMO_MODE", "") == "1"       # serve fixtures, flagged
+
+FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "..", "fixtures")
+
+
+class ServiceUnavailable(Exception):
+    """503: endpoint not configured / demo fixture missing.
+
+    Distinct from 400 (bad input) and 502 (live upstream failed): the
+    service itself cannot serve this endpoint right now, and must say so
+    instead of silently serving stale demo data as if it were live.
+    """
+
+
+def load_fixture(name):
+    try:
+        with open(os.path.join(FIXTURES_DIR, name), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise ServiceUnavailable(
+            f"demo fixture unavailable: {name} ({exc}); "
+            "ship fixtures/ with the service or disable DEMO_MODE") from exc
+
 
 ATTRIBUTION = {
     "holidays": "Source: Directorate-General of Personnel Administration (DGPA), "
@@ -51,20 +77,24 @@ ATTRIBUTION = {
 class Cache:
     def __init__(self):
         self._store = {}
+        self._lock = threading.Lock()
 
     def get_or_fetch(self, key, ttl_seconds, fetcher):
-        now = time.time()
-        hit = self._store.get(key)
-        if hit and now - hit[0] < ttl_seconds:
-            return hit[1], "hit"
-        try:
-            value = fetcher()
-        except Exception:
-            if hit:  # stale-on-error: better old data than a 502
-                return hit[1], "stale"
-            raise
-        self._store[key] = (now, value)
-        return value, "miss"
+        # Lock prevents a cold-start stampede: N concurrent first requests
+        # used to fire N upstream fetches (CBC payload was 747KB / ~9s).
+        with self._lock:
+            now = time.time()
+            hit = self._store.get(key)
+            if hit and now - hit[0] < ttl_seconds:
+                return hit[1], "hit"
+            try:
+                value = fetcher()
+            except Exception:
+                if hit:  # stale-on-error: better old data than a 502
+                    return hit[1], "stale"
+                raise
+            self._store[key] = (now, value)
+            return value, "miss"
 
 
 CACHE = Cache()
@@ -90,9 +120,13 @@ def http_get_text(url, timeout=10):
 
 # --------------------------------------------------------------------------
 # 1) Holidays — DGPA work calendar
-# Bundled 2026 named holidays (weekday holidays per DGPA 2026 calendar);
-# refresh from the official CSV via HOLIDAY_CSV_URL before/at launch and
-# yearly after. Weekends are computed; make-up workdays come from the CSV.
+# Bundled 2026-2027 named holidays (weekday holidays incl. observed /
+# substitute days per the DGPA government office calendars; 2027 totals
+# 121 days off = 104 weekend days + 17 weekday holidays, no make-up
+# workdays). Refresh from the official CSV via HOLIDAY_CSV_URL yearly.
+# Weekends are computed; make-up workdays come from the CSV. Years with
+# no bundled/CSV data fall back to weekends-only and say so via
+# data_status="weekends_only" instead of pretending to be complete.
 # --------------------------------------------------------------------------
 HOLIDAY_NAMES_EN = {
     "元旦": "New Year's Day", "春節": "Lunar New Year", "除夕": "Lunar New Year's Eve",
@@ -121,6 +155,29 @@ BUNDLED_HOLIDAYS = {
         ("2026-10-09", "National Day (observed)"),
         ("2026-10-26", "Retrocession Day (observed)"),
         ("2026-12-25", "Constitution Day"),
+    ],
+    # 2027 weekday public holidays (DGPA 2027 / ROC 116 calendar,
+    # approved 2026-05-21). Lunar New Year break 2027-02-04..02-10:
+    # 02-06/02-07 fall on the weekend, so 02-09/02-10 are substitute
+    # days. 2027-12-31 is the observed day for 2028-01-01 (Saturday).
+    2027: [
+        ("2027-01-01", "New Year's Day"),
+        ("2027-02-04", "Day before Lunar New Year's Eve"),
+        ("2027-02-05", "Lunar New Year's Eve"),
+        ("2027-02-08", "Lunar New Year holiday"),
+        ("2027-02-09", "Lunar New Year holiday (observed)"),
+        ("2027-02-10", "Lunar New Year holiday (observed)"),
+        ("2027-03-01", "Peace Memorial Day (observed)"),
+        ("2027-04-05", "Tomb Sweeping Day"),
+        ("2027-04-06", "Children's Day (observed)"),
+        ("2027-04-30", "Labor Day (observed)"),
+        ("2027-06-09", "Dragon Boat Festival"),
+        ("2027-09-15", "Mid-Autumn Festival"),
+        ("2027-09-28", "Teachers' Day"),
+        ("2027-10-11", "National Day (observed)"),
+        ("2027-10-25", "Retrocession Day"),
+        ("2027-12-24", "Constitution Day (observed)"),
+        ("2027-12-31", "New Year's Day 2028 (observed)"),
     ],
 }
 
@@ -170,6 +227,14 @@ def holiday_calendar(year):
     return days
 
 
+def holiday_data_status(year):
+    if HOLIDAY_CSV_URL and not DEMO_MODE:
+        return "official_csv"
+    if year in BUNDLED_HOLIDAYS:
+        return "bundled"
+    return "weekends_only"  # no named-holiday data for this year yet
+
+
 def holidays_for_year(year):
     cal = holiday_calendar(year)
     named = [v for v in cal.values() if v.get("name_en") and v["is_holiday"]]
@@ -180,8 +245,7 @@ def holidays_for_year(year):
         "makeup_workdays": sorted(
             [v for v in cal.values() if v.get("is_makeup_workday")],
             key=lambda x: x["date"]),
-        "data_status": "official_csv" if (HOLIDAY_CSV_URL and not DEMO_MODE)
-                       else "bundled_verify_before_launch",
+        "data_status": holiday_data_status(year),
     }
 
 
@@ -194,7 +258,8 @@ def holiday_check(iso):
     return {"date": iso, "weekday": date(y, m, dd).strftime("%A"),
             "is_holiday": day["is_holiday"], "is_workday": not day["is_holiday"],
             "is_makeup_workday": day.get("is_makeup_workday", False),
-            "name_en": day.get("name_en")}
+            "name_en": day.get("name_en"),
+            "data_status": holiday_data_status(y)}
 
 
 def next_holiday(from_iso):
@@ -202,8 +267,14 @@ def next_holiday(from_iso):
     for year in (y, y + 1):
         for h in holidays_for_year(year)["holidays"]:
             if h["date"] > from_iso:
-                return {"from": from_iso, "next_holiday": h}
-    raise ValueError("no upcoming holiday in bundled data; refresh calendar")
+                return {"from": from_iso, "next_holiday": h,
+                        "data_status": holiday_data_status(year)}
+    # Beyond bundled/CSV coverage (e.g. after the last bundled year):
+    # explicit 503, not a 400 blaming the caller's input.
+    raise ServiceUnavailable(
+        f"no upcoming named holiday in calendar data after {from_iso}; "
+        f"bundled years: {sorted(BUNDLED_HOLIDAYS)} — refresh calendar "
+        "or set HOLIDAY_CSV_URL")
 
 
 # --------------------------------------------------------------------------
@@ -239,22 +310,26 @@ def parse_cwa_forecast(payload, city_en):
             slot = periods.setdefault(t["startTime"], {"start": t["startTime"],
                                                         "end": t["endTime"]})
             raw = t.get("parameter", {}).get("parameterName")
-            slot[key] = int(raw) if (raw is not None and str(raw).isdigit()
+            slot[key] = int(raw) if (raw is not None and re.fullmatch(r"-?\d+", str(raw))
                                      and key != "weather") else raw
     return {"city_en": city_en, "city_zh": zh,
             "forecast_periods": [periods[k] for k in sorted(periods)]}
 
 
 def weather_forecast(city_en):
+    city_en = next((c for c in CITY_EN_TO_ZH if c.lower() == city_en.strip().lower()), city_en)
     if city_en not in CITY_EN_TO_ZH:
         raise ValueError(f"unknown city; valid: {sorted(CITY_EN_TO_ZH)}")
-    if DEMO_MODE or not CWA_API_KEY:
-        with open(os.path.join(os.path.dirname(__file__), "..", "fixtures",
-                               "cwa_forecast.json"), encoding="utf-8") as fh:
-            payload = json.load(fh)
+    if DEMO_MODE:
+        payload = load_fixture("cwa_forecast.json")  # 503 if not shipped
         out = parse_cwa_forecast(payload, city_en)
         out["data_status"] = "demo_fixture_not_live"
         return out
+    if not CWA_API_KEY:
+        # Never silently serve the stale demo fixture in production
+        # (and it may not even be shipped): say 503, explicitly.
+        raise ServiceUnavailable(
+            "weather unavailable: CWA_API_KEY not configured on server")
     url = ("https://opendata.cwa.gov.tw/api/v1/rest/datastore/F-C0032-001"
            f"?Authorization={urllib.parse.quote(CWA_API_KEY)}&format=JSON")
     payload, _ = CACHE.get_or_fetch("cwa-f0032", 30 * 60,
@@ -268,50 +343,74 @@ def weather_forecast(city_en):
 # 3) FX — CBC daily NTD/USD closing rate (statistical DB item BP01D01en)
 # --------------------------------------------------------------------------
 def parse_cbc_rate(payload):
-    """Extract latest (date, rate) from CBC API-JSON; tolerant of shape drift."""
-    text = json.dumps(payload)
-    # Dataset rows appear as [date, value] pairs in the CBC API-JSON format.
+    """Latest (date, rate) from CBC payloads.
+
+    Accepts the current CBC closing-rate HTML table (rows
+    YYYY/MM/DD + rate) and the legacy API-JSON dataset shape.
+    AUDIT 2026-12-11: the old BP01D01en API-JSON file is discontinued
+    (meta.last_updated 2012-06-29, last row 2012-05-31 / 29.86) yet was
+    served as "live" — now rejected by the staleness guard below.
+    """
     pairs = []
-
-    def walk(node):
-        if isinstance(node, list):
-            if (len(node) >= 2 and isinstance(node[0], str)
-                    and len(node[0]) >= 8 and node[0][:4].isdigit()):
-                try:
-                    pairs.append((node[0], float(node[1])))
-                except (TypeError, ValueError):
-                    pass
-            for item in node:
-                walk(item)
-        elif isinstance(node, dict):
-            for item in node.values():
-                walk(item)
-
-    walk(payload)
+    if isinstance(payload, str):
+        pairs = [(f"{y}-{m}-{dd}", float(v)) for y, m, dd, v in
+                 re.findall(r"(\d{4})/(\d{2})/(\d{2})</span></td>\s*"
+                            r"<td[^>]*><span>([0-9.]+)</span>", payload)]
+    else:
+        def walk(node):
+            if isinstance(node, list):
+                if (len(node) >= 2 and isinstance(node[0], str)
+                        and re.fullmatch(r"\d{8}", node[0])):
+                    try:
+                        pairs.append((f"{node[0][:4]}-{node[0][4:6]}-{node[0][6:]}",
+                                      float(node[1])))
+                    except (TypeError, ValueError):
+                        pass
+                for item in node:
+                    walk(item)
+            elif isinstance(node, dict):
+                for item in node.values():
+                    walk(item)
+        walk(payload)
+    pairs = [(d, v) for d, v in pairs if 10 < v < 100]
     if not pairs:
         raise ValueError("no rate rows in CBC payload")
     pairs.sort()
-    return {"date": pairs[-1][0], "pair": "USD/TWD", "rate": pairs[-1][1],
+    latest_date, rate = pairs[-1]
+    age = (date.today() - date.fromisoformat(latest_date)).days
+    if age > 14:  # discontinued/stale upstream must not pose as live
+        raise ValueError(f"CBC rate stale: latest {latest_date} ({age}d old)")
+    return {"date": latest_date, "pair": "USD/TWD", "rate": rate,
             "meaning": "TWD per 1 USD, interbank spot closing rate"}
+
+
+CBC_RATE_URL = "https://www.cbc.gov.tw/en/lp-700-2-1-20.html"
 
 
 def fx_usd_twd():
     if DEMO_MODE:
-        with open(os.path.join(os.path.dirname(__file__), "..", "fixtures",
-                               "cbc_rate.json"), encoding="utf-8") as fh:
-            payload = json.load(fh)
-        out = parse_cbc_rate(payload)
+        payload = load_fixture("cbc_rate.json")  # 503 if not shipped
+        # Fixture dates are illustrative; bypass staleness via direct parse
+        # of its rows without the live guard by temporarily trusting shape.
+        rows = payload.get("dataset", [])
+        if not rows:
+            raise ValueError("empty fx fixture")
+        d, v = sorted(rows)[-1]
+        out = {"date": f"{str(d)[:4]}-{str(d)[4:6]}-{str(d)[6:]}",
+               "pair": "USD/TWD", "rate": float(v),
+               "meaning": "TWD per 1 USD, interbank spot closing rate"}
         out["data_status"] = "demo_fixture_not_live"
         return out
-    url = "https://cpx.cbc.gov.tw/API/DataAPI/Get?FileName=BP01D01en"
-    payload, _ = CACHE.get_or_fetch("cbc-bp01d01", 6 * 3600,
-                                    lambda: http_get_json(url))
+    payload, _ = CACHE.get_or_fetch("cbc-closing-rate", 3600,
+                                    lambda: http_get_text(CBC_RATE_URL))
     out = parse_cbc_rate(payload)
     out["data_status"] = "live"
     return out
 
 
 def fx_convert(amount, from_cur, to_cur):
+    if not math.isfinite(amount) or amount < 0:
+        raise ValueError("amount must be a finite number >= 0")
     rate = fx_usd_twd()["rate"]
     if (from_cur, to_cur) == ("USD", "TWD"):
         result = amount * rate
@@ -346,18 +445,24 @@ def route(path):
 @route("/health")
 def health(q):
     return 200, {"status": "ok", "service": "taiwan-open-data-api",
-                 "version": "1.0.0", "demo_mode": DEMO_MODE}
+                 "version": "1.0.0", "demo_mode": DEMO_MODE,
+                 "gateway_auth_configured": bool(PROXY_SECRET)}
 
 
 @route("/v1/holidays")
 def holidays(q):
     year = int(q.get("year", [date.today().year])[0])
+    if not 2000 <= year <= 2100:
+        raise ValueError("year must be between 2000 and 2100")
     return 200, {**holidays_for_year(year), "attribution": ATTRIBUTION["holidays"]}
 
 
 @route("/v1/holidays/check")
 def holidays_check(q):
+    if "date" not in q:
+        raise ValueError("missing required query parameter: date (YYYY-MM-DD)")
     iso = q["date"][0]
+    date.fromisoformat(iso)  # raises ValueError with clear message if invalid
     return 200, {**holiday_check(iso), "attribution": ATTRIBUTION["holidays"]}
 
 
@@ -385,6 +490,8 @@ def fx(q):
 
 @route("/v1/fx/convert")
 def convert(q):
+    if "amount" not in q:
+        raise ValueError("missing required query parameter: amount")
     amount = float(q["amount"][0])
     return 200, {**fx_convert(amount, q.get("from", ["USD"])[0].upper(),
                               q.get("to", ["TWD"])[0].upper()),
@@ -392,6 +499,16 @@ def convert(q):
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_HEAD(self):  # uptime pingers / Render health checks
+        if urllib.parse.urlparse(self.path).path.rstrip("/") in ("", "/health"):
+            data = b""
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            self.send_response(404); self.end_headers()
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path, query = parsed.path.rstrip("/") or "/", urllib.parse.parse_qs(parsed.query)
@@ -404,6 +521,9 @@ class Handler(BaseHTTPRequestHandler):
                                     "endpoints": sorted(ROUTES)})
         try:
             status, body = fn(query)
+        except ServiceUnavailable as exc:
+            return self._send(503, {"error": str(exc),
+                                    "data_status": "unavailable"})
         except (KeyError, ValueError) as exc:
             return self._send(400, {"error": str(exc)})
         except Exception as exc:  # upstream failure with no stale cache
@@ -414,7 +534,8 @@ class Handler(BaseHTTPRequestHandler):
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Cache-Control", "public, max-age=300")
+        self.send_header("Cache-Control", "public, max-age=300" if status == 200 else "no-store")
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
