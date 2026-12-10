@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: taiwan-open-data-api
+    runtime: python
+    plan: free
+    buildCommand: "true"
+    startCommand: "python3 -m app.main"
+    healthCheckPath: /health
+    envVars:
+      - key: RAPIDAPI_PROXY_SECRET
+        sync: false
+      - key: CWA_API_KEY
+        sync: false
+      - key: HOLIDAY_CSV_URL
+        sync: false
