@@ -84,6 +84,7 @@
     "tests/test_cookbook.py",
     "tests/test_docs_drift.py",
     "tests/test_docs_examples.py",
+    "tests/test_edge_bugcheck_20261212.py",
     "tests/test_example_shapes.py",
     "tests/test_failure_contract.py",
     "tests/test_insomnia_bruno.py",
@@ -147,8 +148,8 @@
     },
     {
       "path": "app/main.py",
-      "bytes": 72475,
-      "sha256": "06f53568faf8e804e2f92905469dacbed61744bc581782092fe8d0269ecdcb75"
+      "bytes": 75207,
+      "sha256": "2957b87fe04923a72f8d8fe9802b03a0f3ab9a55cb06b13527f53f2a93f38e6d"
     },
     {
       "path": "docs/CHANGELOG.md",
@@ -484,6 +485,11 @@
       "path": "tests/test_docs_examples.py",
       "bytes": 1147,
       "sha256": "7b66299a5ae17c8bf057e066943d0c63d892d3abf7fe0ba242a81c0df90e9816"
+    },
+    {
+      "path": "tests/test_edge_bugcheck_20261212.py",
+      "bytes": 6499,
+      "sha256": "1691fc87d721e8116af5f0eaf6270d490b40fbe48ded40bbb024dd11800a3ab3"
     },
     {
       "path": "tests/test_example_shapes.py",

@@ -121,14 +121,24 @@ class ServiceUnavailable(Exception):
     """
 
 
+def _brief(value, limit=80):
+    """Bounded repr for upstream-derived values in error messages:
+    an upstream error page must not be reflected back unbounded
+    (responses are capped by MAX_UPSTREAM_BYTES, but a 2MB error
+    body echoing the payload is still an amplification/leak)."""
+    text = repr(value)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def load_fixture(name):
     try:
         with open(os.path.join(FIXTURES_DIR, name), encoding="utf-8") as fh:
             return json.load(fh)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError):
+        # No str(exc): OSError text embeds the server filesystem path.
         raise ServiceUnavailable(
-            f"demo fixture unavailable: {name} ({exc}); "
-            "ship fixtures/ with the service or disable DEMO_MODE") from exc
+            f"demo fixture unavailable: {name}; "
+            "ship fixtures/ with the service or disable DEMO_MODE") from None
 
 
 ATTRIBUTION = {
@@ -598,6 +608,11 @@ def http_get_json(url, timeout=10, deadline_seconds=None):
     raw = _fetch_upstream(url, timeout, deadline)
     try:
         return json.loads(raw.decode("utf-8"))
+    except RecursionError:
+        # Deeply nested JSON within the byte cap: bad upstream data
+        # (502), not an internal fault (500).
+        raise UpstreamError(
+            "upstream returned excessively nested JSON") from None
     except (ValueError, UnicodeDecodeError) as exc:
         raise UpstreamError(f"upstream returned non-JSON: {exc}") from None
 
@@ -714,11 +729,20 @@ def parse_dgpa_csv(text):
     """Parse + validate DGPA CSV: 西元日期,星期,是否放假,備註
     (是否放假 2=holiday, 0=workday). Raises UpstreamError on malformed
     rows so a bad payload is rejected before it can enter the cache."""
+    try:
+        return _parse_dgpa_csv_rows(text)
+    except csv.Error:
+        # e.g. a field over csv's 128KB limit in an upstream error
+        # page: unusable upstream data (502), not an internal 500.
+        raise UpstreamError("DGPA CSV could not be parsed") from None
+
+
+def _parse_dgpa_csv_rows(text):
     reader = csv.DictReader(io.StringIO(text))
     fields = reader.fieldnames or []
     if "西元日期" not in fields or "是否放假" not in fields:
         raise UpstreamError(
-            f"DGPA CSV missing required columns (got {fields}); "
+            f"DGPA CSV missing required columns (got {_brief(fields)}); "
             "upstream may have returned an error page")
     days = {}
     for row in reader:
@@ -727,7 +751,7 @@ def parse_dgpa_csv(text):
         if not raw and not flag:
             continue  # tolerate blank lines
         if len(raw) != 8 or not raw.isdigit() or flag not in ("0", "2"):
-            raise UpstreamError(f"malformed DGPA CSV row: {row!r}")
+            raise UpstreamError(f"malformed DGPA CSV row: {_brief(row)}")
         try:
             parsed = date(int(raw[:4]), int(raw[4:6]), int(raw[6:]))
         except ValueError:
@@ -1046,7 +1070,8 @@ def _parse_cwa_time(value):
     try:
         return datetime.fromisoformat(str(value)).replace(tzinfo=TAIPEI_TZ)
     except ValueError:
-        raise UpstreamError(f"unparseable CWA timestamp: {value!r}") from None
+        raise UpstreamError(
+            f"unparseable CWA timestamp: {_brief(value)}") from None
 
 
 def validate_cwa_payload(payload, now=None):
@@ -1059,8 +1084,11 @@ def validate_cwa_payload(payload, now=None):
         raise UpstreamError("CWA payload is not a JSON object")
     if str(payload.get("success", "")).lower() not in ("true", "1"):
         raise UpstreamError(
-            f"CWA payload success={payload.get('success')!r}, not true")
-    locations = (payload.get("records") or {}).get("location")
+            f"CWA payload success={_brief(payload.get('success'))}, not true")
+    records = payload.get("records")
+    if not isinstance(records, dict):
+        raise UpstreamError("CWA payload records is not a JSON object")
+    locations = records.get("location")
     if not isinstance(locations, list) or not locations:
         raise UpstreamError("CWA payload has no records.location list")
     names = [loc.get("locationName") for loc in locations
@@ -1076,32 +1104,32 @@ def validate_cwa_payload(payload, now=None):
     for zh, loc in by_name.items():
         elements = loc.get("weatherElement")
         if not isinstance(elements, list) or not elements:
-            raise UpstreamError(f"CWA location {zh} has no weatherElement")
+            raise UpstreamError(f"CWA location {str(zh)[:40]} has no weatherElement")
         seen = set()
         for el in elements:
             if not isinstance(el, dict):
-                raise UpstreamError(f"CWA location {zh} has malformed element")
+                raise UpstreamError(f"CWA location {str(zh)[:40]} has malformed element")
             name = el.get("elementName")
             if name not in ELEMENT_EN:
                 continue
             seen.add(name)
             times = el.get("time")
             if not isinstance(times, list) or not times:
-                raise UpstreamError(f"CWA {zh}/{name} has no time periods")
+                raise UpstreamError(f"CWA {str(zh)[:40]}/{name} has no time periods")
             for t in times:
                 if not isinstance(t, dict) or "startTime" not in t \
                         or "endTime" not in t:
-                    raise UpstreamError(f"CWA {zh}/{name} period malformed")
+                    raise UpstreamError(f"CWA {str(zh)[:40]}/{name} period malformed")
                 start = _parse_cwa_time(t["startTime"])
                 end = _parse_cwa_time(t["endTime"])
                 if end <= start:
-                    raise UpstreamError(f"CWA {zh}/{name} period end <= start")
+                    raise UpstreamError(f"CWA {str(zh)[:40]}/{name} period end <= start")
                 if not isinstance(t.get("parameter"), dict) \
                         or t["parameter"].get("parameterName") is None:
-                    raise UpstreamError(f"CWA {zh}/{name} missing parameterName")
+                    raise UpstreamError(f"CWA {str(zh)[:40]}/{name} missing parameterName")
                 latest_end = end if latest_end is None else max(latest_end, end)
         if not {"Wx", "PoP", "MinT", "MaxT"} <= seen:
-            raise UpstreamError(f"CWA location {zh} missing core elements")
+            raise UpstreamError(f"CWA location {str(zh)[:40]} missing core elements")
     if latest_end is None or latest_end <= now:
         raise UpstreamError(
             f"CWA forecast periods all ended by {latest_end}; refusing "
@@ -1110,7 +1138,10 @@ def validate_cwa_payload(payload, now=None):
 
 
 def parse_cwa_forecast(payload, city_en):
-    locations = ((payload or {}).get("records") or {}).get("location") or []
+    records = (payload or {}).get("records") if isinstance(payload, dict) else None
+    if not isinstance(records, dict):
+        raise UpstreamError("CWA payload records is not a JSON object")
+    locations = records.get("location") or []
     zh = CITY_EN_TO_ZH[city_en]
     loc = next((l for l in locations
                 if isinstance(l, dict) and l.get("locationName") == zh), None)
@@ -1129,8 +1160,17 @@ def parse_cwa_forecast(payload, city_en):
             slot = periods.setdefault(t["startTime"], {"start": t["startTime"],
                                                         "end": t.get("endTime")})
             raw = (t.get("parameter") or {}).get("parameterName")
-            slot[key] = int(raw) if (raw is not None and re.fullmatch(r"-?\d+", str(raw))
-                                     and key != "weather") else raw
+            if raw is not None and key != "weather" \
+                    and re.fullmatch(r"-?\d+", str(raw)):
+                try:
+                    slot[key] = int(raw)
+                except ValueError:
+                    # Absurd digit count (>4300) in an upstream numeric
+                    # field: unusable upstream data (502), not a 500.
+                    raise UpstreamError(
+                        "CWA numeric parameterName out of range") from None
+            else:
+                slot[key] = raw
     if not periods:
         raise UpstreamError(f"no forecast periods for {city_en} in CWA response")
     return {"city_en": city_en, "city_zh": zh,
@@ -1189,25 +1229,30 @@ def parse_cbc_rate(payload):
     """
     pairs = []
     if isinstance(payload, str):
-        pairs = [(f"{y}-{m}-{dd}", float(v)) for y, m, dd, v in
-                 re.findall(r"(\d{4})/(\d{2})/(\d{2})</span></td>\s*"
-                            r"<td[^>]*><span>([0-9.]+)</span>", payload)]
+        for y, m, dd, v in re.findall(
+                r"(\d{4})/(\d{2})/(\d{2})</span></td>\s*"
+                r"<td[^>]*><span>([0-9.]+)</span>", payload):
+            try:
+                pairs.append((f"{y}-{m}-{dd}", float(v)))
+            except ValueError:
+                continue  # e.g. "31..5" in a malformed upstream table
     else:
-        def walk(node):
+        # Iterative walk: a deeply nested payload must not turn into
+        # a RecursionError (500) instead of "no valid rows" (502).
+        stack = [payload]
+        while stack:
+            node = stack.pop()
             if isinstance(node, list):
                 if (len(node) >= 2 and isinstance(node[0], str)
                         and re.fullmatch(r"\d{8}", node[0])):
                     try:
                         pairs.append((f"{node[0][:4]}-{node[0][4:6]}-{node[0][6:]}",
                                       float(node[1])))
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         pass
-                for item in node:
-                    walk(item)
+                stack.extend(node)
             elif isinstance(node, dict):
-                for item in node.values():
-                    walk(item)
-        walk(payload)
+                stack.extend(node.values())
     valid = []
     for d, v in pairs:
         if not (math.isfinite(v) and 10 < v < 100):
@@ -1271,12 +1316,20 @@ def fx_convert(amount, from_cur, to_cur):
     # Validate everything caller-controlled before any upstream I/O.
     if (from_cur, to_cur) not in (("USD", "TWD"), ("TWD", "USD")):
         raise InvalidRequest("only USD<->TWD supported")
+    try:
+        finite = math.isfinite(amount)
+    except (TypeError, OverflowError):
+        finite = False  # e.g. int too large to convert to float
     if isinstance(amount, bool) or not isinstance(amount, (int, float)) \
-            or not math.isfinite(amount) or amount < 0:
+            or not finite or amount < 0:
         raise InvalidRequest("amount must be a finite number >= 0")
     fx = fx_usd_twd()
     rate = fx["rate"]
-    result = amount * rate if from_cur == "USD" else amount / rate
+    try:
+        result = amount * rate if from_cur == "USD" else amount / rate
+    except OverflowError:
+        raise InvalidRequest(
+            "converted amount is too large (overflow)") from None
     if not math.isfinite(result):
         raise InvalidRequest("converted amount is too large (overflow)")
     return {"amount": amount, "from": from_cur, "to": to_cur,
@@ -1498,7 +1551,13 @@ def workdays_add(q):
     raw = q.get("days", ["1"])[0]
     if not re.fullmatch(r"-?\d+", str(raw)):
         raise InvalidRequest("days must be an integer")
-    return 200, {**add_workdays(q["date"][0], int(raw)),
+    try:
+        days = int(raw)
+    except ValueError:
+        # >4300 digits: Python's int-conversion limit; caller input
+        # error (400), not an internal 500.
+        raise InvalidRequest("days must be an integer") from None
+    return 200, {**add_workdays(q["date"][0], days),
                  "attribution": ATTRIBUTION["holidays"]}
 
 
@@ -1603,7 +1662,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
-        path, query = parsed.path.rstrip("/") or "/", urllib.parse.parse_qs(parsed.query)
+        # keep_blank_values: an explicitly blank parameter (?city=)
+        # is bad input (400), not an omitted one silently defaulted
+        # (Taipei / current year / days=1 / USD->TWD).
+        path = parsed.path.rstrip("/") or "/"
+        query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
         public = path == "/health"
         if not public and not authorized(self.headers):
             return self._send(403, error_body(
