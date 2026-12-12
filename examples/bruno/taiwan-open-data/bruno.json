@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "name": "Taiwan Open Data API v1.2.1",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}

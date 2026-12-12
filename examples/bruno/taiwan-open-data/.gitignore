@@ -1,0 +1,5 @@
+# Defence in depth: secrets never enter Git history.
+.env
+.env.*
+!.env.sample
+*.local.bru

@@ -1,0 +1,468 @@
+{
+  "_type": "export",
+  "__export_format": 4,
+  "__export_date": "2026-12-11T00:00:00.000Z",
+  "__export_source": "taiwan-open-data-api tools/build_insomnia_bruno.py",
+  "resources": [
+    {
+      "_id": "wrk_96c620b3c1e45b83b12d80fd9fe4b75f",
+      "_type": "workspace",
+      "name": "Taiwan Open Data API v1.2.1",
+      "description": "Holidays, weather, USD/TWD via RapidAPI. One request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop. Start with 0 - Start here. Guide: examples/insomnia/README.md",
+      "parentId": null,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "env_e7a9c38496f95803b73d190a3889fc12",
+      "_type": "environment",
+      "name": "Base Environment",
+      "parentId": "wrk_96c620b3c1e45b83b12d80fd9fe4b75f",
+      "isPrivate": false,
+      "color": null,
+      "data": {
+        "baseUrl": "https://taiwan-open-data-english-api.p.rapidapi.com"
+      },
+      "dataPropertyOrder": {
+        "&": [
+          "baseUrl"
+        ]
+      },
+      "metaSortKey": 0,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "env_bd72adb743305f91a5199896c01bddb1",
+      "_type": "environment",
+      "name": "RapidAPI (private - add your key, never export/sync)",
+      "parentId": "env_e7a9c38496f95803b73d190a3889fc12",
+      "isPrivate": true,
+      "color": "#b47848",
+      "data": {
+        "rapidApiKey": ""
+      },
+      "dataPropertyOrder": {
+        "&": [
+          "rapidApiKey"
+        ]
+      },
+      "metaSortKey": 1,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "fld_3c1203086a1f596a8f612e01e49e9580",
+      "_type": "request_group",
+      "name": "0 · Start here",
+      "description": "Run coverage first, once a day, and cache it. It tells you which holiday years are authoritative before a batch discovers a gap.",
+      "parentId": "wrk_96c620b3c1e45b83b12d80fd9fe4b75f",
+      "metaSortKey": 0,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_b4bba0b6fa5056e7bb89431b9c14d5e5",
+      "_type": "request",
+      "name": "Check coverage first  ·  GET /v1/coverage",
+      "description": "Data coverage: authoritative holiday years, source versions, last refresh.\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 403 gateway_auth_required, 500 internal_error. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_3c1203086a1f596a8f612e01e49e9580",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/coverage",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 1,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "fld_a5b9b373b5765441a82d79177ab5ad05",
+      "_type": "request_group",
+      "name": "1 · Holidays & workdays",
+      "description": "Official DGPA calendar. Unknown future years are flagged, never guessed.",
+      "parentId": "wrk_96c620b3c1e45b83b12d80fd9fe4b75f",
+      "metaSortKey": 2,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_854d5dc5d2875486936ca64359edad6f",
+      "_type": "request",
+      "name": "Is this date a workday?  ·  GET /v1/holidays/check",
+      "description": "Is this date a holiday/workday in Taiwan?.\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_a5b9b373b5765441a82d79177ab5ad05",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/holidays/check",
+      "parameters": [
+        {
+          "name": "date",
+          "value": "2026-10-09",
+          "disabled": false,
+          "description": "required"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 3,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_f90e66d4096f5bb3881961aa60232a50",
+      "_type": "request",
+      "name": "List holidays for a year  ·  GET /v1/holidays",
+      "description": "Public holidays for a year.\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_a5b9b373b5765441a82d79177ab5ad05",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/holidays",
+      "parameters": [
+        {
+          "name": "year",
+          "value": "2026",
+          "disabled": true,
+          "description": "optional"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 4,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_a8fa416903a8561791e0a8ccff8b3e2f",
+      "_type": "request",
+      "name": "Next holiday after a date  ·  GET /v1/holidays/next",
+      "description": "Next public holiday after a date.\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_a5b9b373b5765441a82d79177ab5ad05",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/holidays/next",
+      "parameters": [
+        {
+          "name": "from",
+          "value": "2026-12-11",
+          "disabled": true,
+          "description": "optional"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 5,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_e743756cec9a502ea60b138326318b22",
+      "_type": "request",
+      "name": "Count workdays in a range  ·  GET /v1/workdays/count",
+      "description": "Count Taiwan working days in a date range (inclusive).\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_a5b9b373b5765441a82d79177ab5ad05",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/workdays/count",
+      "parameters": [
+        {
+          "name": "from",
+          "value": "2026-12-21",
+          "disabled": false,
+          "description": "required"
+        },
+        {
+          "name": "to",
+          "value": "2026-12-27",
+          "disabled": false,
+          "description": "required"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 6,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_8d06916b5d265f7b851b423d73ae4d04",
+      "_type": "request",
+      "name": "Add N workdays to a date  ·  GET /v1/workdays/add",
+      "description": "Add N working days to a date, with skipped-holiday explanation (negative = before; 0 = same date).\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_a5b9b373b5765441a82d79177ab5ad05",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/workdays/add",
+      "parameters": [
+        {
+          "name": "date",
+          "value": "2026-12-24",
+          "disabled": false,
+          "description": "required"
+        },
+        {
+          "name": "days",
+          "value": "1",
+          "disabled": false,
+          "description": "optional; -365..365"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 7,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "fld_c5fa9a25bb675076b07ba8b409c0bd9a",
+      "_type": "request_group",
+      "name": "2 · Weather",
+      "description": "CWA 36-hour forecast, English city names; description text stays Chinese.",
+      "parentId": "wrk_96c620b3c1e45b83b12d80fd9fe4b75f",
+      "metaSortKey": 8,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_df92178329d45448be40f702a1817ba5",
+      "_type": "request",
+      "name": "List supported cities  ·  GET /v1/weather/cities",
+      "description": "List supported cities.\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 403 gateway_auth_required, 500 internal_error. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_c5fa9a25bb675076b07ba8b409c0bd9a",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/weather/cities",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 9,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_904949798807570ba3fc60648e446213",
+      "_type": "request",
+      "name": "36-hour forecast by city  ·  GET /v1/weather/forecast",
+      "description": "36-hour forecast by city (English city names).\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_c5fa9a25bb675076b07ba8b409c0bd9a",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/weather/forecast",
+      "parameters": [
+        {
+          "name": "city",
+          "value": "Taipei",
+          "disabled": false,
+          "description": "optional"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 10,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "fld_59f8b401567a5c92a44610b53fb831e3",
+      "_type": "request_group",
+      "name": "3 · USD/TWD",
+      "description": "CBC daily closing rate. Check data_status/fetched_at for freshness.",
+      "parentId": "wrk_96c620b3c1e45b83b12d80fd9fe4b75f",
+      "metaSortKey": 11,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_1ae1ac36324355d7834fa85f07f1291b",
+      "_type": "request",
+      "name": "Daily USD/TWD closing rate  ·  GET /v1/fx/usd-twd",
+      "description": "CBC daily official USD/TWD closing rate (check rate date and freshness/status fields).\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_59f8b401567a5c92a44610b53fb831e3",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/fx/usd-twd",
+      "parameters": [],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 12,
+      "created": 0,
+      "modified": 0
+    },
+    {
+      "_id": "req_6b24fe7593bd5d57b39b74cbc387f6a9",
+      "_type": "request",
+      "name": "Convert USD <-> TWD  ·  GET /v1/fx/convert",
+      "description": "Convert USD<->TWD at official rate.\n\nOne request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.\n\nErrors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.",
+      "parentId": "fld_59f8b401567a5c92a44610b53fb831e3",
+      "method": "GET",
+      "url": "{{ _.baseUrl }}/v1/fx/convert",
+      "parameters": [
+        {
+          "name": "amount",
+          "value": "100",
+          "disabled": false,
+          "description": "required"
+        },
+        {
+          "name": "from",
+          "value": "USD",
+          "disabled": false,
+          "description": "optional; one of USD, TWD"
+        },
+        {
+          "name": "to",
+          "value": "TWD",
+          "disabled": false,
+          "description": "optional; one of USD, TWD"
+        }
+      ],
+      "headers": [
+        {
+          "name": "Accept",
+          "value": "application/json"
+        },
+        {
+          "name": "X-RapidAPI-Key",
+          "value": "{{ _.rapidApiKey }}",
+          "description": "Reference only - value lives in the PRIVATE environment, never here."
+        }
+      ],
+      "body": {},
+      "authentication": {},
+      "isPrivate": false,
+      "settingEncodeUrl": true,
+      "settingRebuildPath": true,
+      "settingFollowRedirects": "global",
+      "metaSortKey": 13,
+      "created": 0,
+      "modified": 0
+    }
+  ]
+}

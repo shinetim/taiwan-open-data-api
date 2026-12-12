@@ -1,0 +1,288 @@
+{
+  "service": "taiwan-open-data-api",
+  "version": "1.2.1",
+  "generated_from": "app.main ROUTES/ERROR_CONTRACT/ENDPOINT_ERRORS via tools/build_manifest.py — do not hand-edit",
+  "public_health_path": "/health",
+  "endpoints": [
+    {
+      "path": "/v1/coverage",
+      "method": "GET",
+      "summary": "Data coverage: authoritative holiday years, source versions, last refresh",
+      "parameters": [],
+      "error_statuses": [
+        403,
+        500
+      ],
+      "error_codes": [
+        "gateway_auth_required",
+        "internal_error"
+      ]
+    },
+    {
+      "path": "/v1/fx/convert",
+      "method": "GET",
+      "summary": "Convert USD<->TWD at official rate",
+      "parameters": [
+        {
+          "name": "amount",
+          "required": true
+        },
+        {
+          "name": "from",
+          "required": false
+        },
+        {
+          "name": "to",
+          "required": false
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502,
+        503
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable",
+        "service_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/fx/usd-twd",
+      "method": "GET",
+      "summary": "CBC daily official USD/TWD closing rate (check rate date and freshness/status fields)",
+      "parameters": [],
+      "error_statuses": [
+        403,
+        500,
+        502,
+        503
+      ],
+      "error_codes": [
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable",
+        "service_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/holidays",
+      "method": "GET",
+      "summary": "Public holidays for a year",
+      "parameters": [
+        {
+          "name": "year",
+          "required": false
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/holidays/check",
+      "method": "GET",
+      "summary": "Is this date a holiday/workday in Taiwan?",
+      "parameters": [
+        {
+          "name": "date",
+          "required": true
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502,
+        503
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable",
+        "service_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/holidays/next",
+      "method": "GET",
+      "summary": "Next public holiday after a date",
+      "parameters": [
+        {
+          "name": "from",
+          "required": false
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502,
+        503
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable",
+        "service_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/weather/cities",
+      "method": "GET",
+      "summary": "List supported cities",
+      "parameters": [],
+      "error_statuses": [
+        403,
+        500
+      ],
+      "error_codes": [
+        "gateway_auth_required",
+        "internal_error"
+      ]
+    },
+    {
+      "path": "/v1/weather/forecast",
+      "method": "GET",
+      "summary": "36-hour forecast by city (English city names)",
+      "parameters": [
+        {
+          "name": "city",
+          "required": false
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502,
+        503
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable",
+        "service_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/workdays/add",
+      "method": "GET",
+      "summary": "Add N working days to a date, with skipped-holiday explanation (negative = before; 0 = same date)",
+      "parameters": [
+        {
+          "name": "date",
+          "required": true
+        },
+        {
+          "name": "days",
+          "required": false
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502,
+        503
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable",
+        "service_unavailable"
+      ]
+    },
+    {
+      "path": "/v1/workdays/count",
+      "method": "GET",
+      "summary": "Count Taiwan working days in a date range (inclusive)",
+      "parameters": [
+        {
+          "name": "from",
+          "required": true
+        },
+        {
+          "name": "to",
+          "required": true
+        }
+      ],
+      "error_statuses": [
+        400,
+        403,
+        500,
+        502
+      ],
+      "error_codes": [
+        "invalid_request",
+        "gateway_auth_required",
+        "internal_error",
+        "upstream_unavailable"
+      ]
+    }
+  ],
+  "error_contract": {
+    "400": {
+      "code": "invalid_request",
+      "retryable": false,
+      "meaning": "Bad/missing input; fix the request, do not retry as-is."
+    },
+    "403": {
+      "code": "gateway_auth_required",
+      "retryable": false,
+      "meaning": "Call through the RapidAPI gateway with a valid key."
+    },
+    "404": {
+      "code": "not_found",
+      "retryable": false,
+      "meaning": "Unknown path (only revealed after gateway auth)."
+    },
+    "405": {
+      "code": "method_not_allowed",
+      "retryable": false,
+      "meaning": "Only GET is supported (HEAD only on /health)."
+    },
+    "500": {
+      "code": "internal_error",
+      "retryable": false,
+      "meaning": "Unexpected server fault; details are not exposed."
+    },
+    "502": {
+      "code": "upstream_unavailable",
+      "retryable": true,
+      "meaning": "Live upstream failed or returned unusable data; retry later."
+    },
+    "503": {
+      "code": "service_unavailable",
+      "retryable": true,
+      "meaning": "Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately."
+    }
+  },
+  "global_error_statuses": [
+    404,
+    405,
+    500
+  ],
+  "notes": [
+    "Unknown paths return 403 before gateway auth, 404 after (no route enumeration unauthenticated).",
+    "Non-GET methods return 405 JSON (Allow: GET; HEAD only on /health), never an HTML error page.",
+    "Branch on HTTP status + code; error message text may improve without notice."
+  ]
+}

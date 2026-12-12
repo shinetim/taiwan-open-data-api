@@ -1,0 +1,48 @@
+meta {
+  name: Add N workdays to a date  ·  GET /v1/workdays/add
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/v1/workdays/add
+  body: none
+  auth: none
+}
+
+params:query {
+  date: 2026-12-24
+  days: 1
+}
+
+headers {
+  Accept: application/json
+  X-RapidAPI-Key: {{rapidApiKey}}
+}
+
+script:pre-request {
+  // Quota guard: an empty key cannot succeed but can still cost quota.
+  // Verify this throw blocks the send in your Bruno version (README).
+  const key = bru.getEnvVar("rapidApiKey");
+  if (!key || !String(key).trim()) {
+    throw new Error("rapidApiKey is empty - set it as a SECRET variable " +
+      "in environments/rapidapi.bru (name only in the file). See README.");
+  }
+}
+
+tests {
+  test("example succeeds (HTTP 200)", function () {
+    expect(res.getStatus()).to.equal(200);
+  });
+  test("200 carries attribution", function () {
+    const body = res.getBody();
+    expect(body && body.attribution).to.be.a("string").and.not.empty;
+  });
+}
+
+docs {
+  Add N working days to a date, with skipped-holiday explanation (negative = before; 0 = same date).
+  One request = one unit of your RapidAPI quota (free tier 100/month). Send ONE request at a time — never run the whole collection to try it out. First call after idle can take ~50 s (cold start): use a 90 s request timeout and retry once by hand after a timeout, never in a loop.
+  Errors: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately.
+  Disabled params (~name) are optional; omitted year/from means current year/today.
+}

@@ -1,0 +1,17 @@
+# Image ships only app/ + fixtures/ (see Dockerfile COPY); keep the
+# build context free of secrets, tests, docs and stale bundles anyway.
+.git
+.env
+.env.*
+*.pem
+*.key
+__pycache__
+*.py[cod]
+*.zip
+tests
+tools
+docs
+examples
+hosting-owner-steps-kill.md
+listing-copy.md
+deploy-manifest.json

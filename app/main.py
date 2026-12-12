@@ -21,21 +21,28 @@ No third-party packages required.
 from __future__ import annotations
 
 import csv
+import hashlib
 import hmac
+import http.client
 import io
 import json
 import math
 import os
 import re
+import socket
+import ssl
 import threading
 import time
 import urllib.parse
-import urllib.request
 from datetime import date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
 TAIPEI_TZ = ZoneInfo("Asia/Taipei")
+API_VERSION = "1.2.1"  # Batch Q: additive shape fields only
+# Bump when BUNDLED_HOLIDAYS changes; reported by /v1/coverage so
+# subscribers can pin/alert on the exact calendar build they rely on.
+BUNDLED_CALENDAR_VERSION = "bundled-2026_2027-v1"
 
 
 def taipei_now():
@@ -88,6 +95,12 @@ def validate_config(demo_mode=None, allow_direct=None, proxy_secret=None):
             "DEMO_MODE (auth is fail-closed)")
 
 FIXTURES_DIR = os.path.join(os.path.dirname(__file__), "..", "fixtures")
+
+
+class InvalidRequest(ValueError):
+    """400: caller input is wrong. Dedicated type so an internal
+    ValueError/KeyError bug is a sanitized 500, never blamed on (or
+    echoed to) the caller. Subclasses ValueError for existing callers."""
 
 
 class UpstreamError(ValueError):
@@ -150,8 +163,19 @@ class Cache:
             self._store.clear()
             self._failures.clear()
 
+    def peek(self, key):
+        """(value, fetched_at_iso, age_seconds) or None, without fetching.
+        For /v1/coverage: reporting freshness must not trigger upstream
+        I/O (or mask an outage by refreshing as a side effect)."""
+        with self._guard:
+            hit = self._store.get(key)
+            if not hit:
+                return None
+            return hit[2], hit[1], max(0.0, self._clock() - hit[0])
+
     def get_or_fetch(self, key, ttl_seconds, fetcher,
-                     max_stale_age_seconds=None, failure_backoff_seconds=30):
+                     max_stale_age_seconds=None, failure_backoff_seconds=30,
+                     lock_wait_seconds=20):
         """Return (value, state, fetched_at_iso); state is hit|miss|stale.
 
         Only requests for the same key wait on each other; a slow CBC
@@ -160,45 +184,430 @@ class Cache:
         max_stale_age_seconds (default: ttl, i.e. effectively no stale).
         After a failed refresh, further refreshes are suppressed for
         failure_backoff_seconds so a queued batch shares one upstream
-        attempt instead of each waiting through its own timeout."""
+        attempt instead of each waiting through its own timeout.
+        Waiters give up after lock_wait_seconds (the fetcher's own
+        upstream deadline is shorter): stale within bound is served,
+        otherwise TimeoutError (an OSError -> 502) instead of queueing
+        unboundedly behind a stuck refresh. A waiter timeout records
+        no failure -- the in-flight fetch may still succeed."""
         if max_stale_age_seconds is None:
             max_stale_age_seconds = ttl_seconds
-        with self._key_lock(key):
-            now = self._clock()
-            hit = self._store.get(key)
-            if hit and now - hit[0] < ttl_seconds:
-                return hit[2], "hit", hit[1]
-            failure = self._failures.get(key)
-            if failure and now - failure[0] < failure_backoff_seconds:
-                if hit and now - hit[0] <= max_stale_age_seconds:
-                    return hit[2], "stale", hit[1]
-                raise failure[1]
-            try:
-                value = fetcher()
-            except Exception as exc:
-                self._failures[key] = (self._clock(), exc)
-                if hit and self._clock() - hit[0] <= max_stale_age_seconds:
-                    return hit[2], "stale", hit[1]
-                raise
-            fetched_at = taipei_now().isoformat(timespec="seconds")
-            self._store[key] = (self._clock(), fetched_at, value)
-            self._failures.pop(key, None)
-            return value, "miss", fetched_at
+        lock = self._key_lock(key)
+        if not lock.acquire(timeout=lock_wait_seconds):
+            with self._guard:
+                hit = self._store.get(key)
+            if hit and self._clock() - hit[0] <= max_stale_age_seconds:
+                return hit[2], "stale", hit[1]
+            raise TimeoutError(
+                "cache refresh already in progress; retry shortly")
+        try:
+            return self._get_or_fetch_locked(
+                key, ttl_seconds, fetcher, max_stale_age_seconds,
+                failure_backoff_seconds)
+        finally:
+            lock.release()
+
+    def _get_or_fetch_locked(self, key, ttl_seconds, fetcher,
+                             max_stale_age_seconds,
+                             failure_backoff_seconds):
+        now = self._clock()
+        hit = self._store.get(key)
+        if hit and now - hit[0] < ttl_seconds:
+            return hit[2], "hit", hit[1]
+        failure = self._failures.get(key)
+        if failure and now - failure[0] < failure_backoff_seconds:
+            if hit and now - hit[0] <= max_stale_age_seconds:
+                return hit[2], "stale", hit[1]
+            raise type(failure[1])(*failure[1].args) from None
+        try:
+            value = fetcher()
+        except Exception as exc:
+            self._failures[key] = (self._clock(), exc)
+            if hit and self._clock() - hit[0] <= max_stale_age_seconds:
+                return hit[2], "stale", hit[1]
+            raise
+        fetched_at = taipei_now().isoformat(timespec="seconds")
+        self._store[key] = (self._clock(), fetched_at, value)
+        self._failures.pop(key, None)
+        return value, "miss", fetched_at
 
 
 CACHE = Cache()
 
 
-def http_get_json(url, timeout=10):
-    req = urllib.request.Request(url, headers={"User-Agent": "taiwan-open-data-api/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+MAX_UPSTREAM_BYTES = 2_000_000
+# Absolute wall-clock budget for one upstream fetch, covering every
+# phase: DNS, TCP connect, TLS handshake, request send, status/headers,
+# redirects, and body. A per-recv socket timeout alone is not enough:
+# a slow-drip peer (each chunk/header line arriving just inside the
+# socket timeout) could otherwise hold a worker/cache lock for
+# chunks * timeout. Cache lock wait (20s) exceeds this.
+UPSTREAM_DEADLINE_SECONDS = 15.0
+MAX_UPSTREAM_REDIRECTS = 10
+_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
 
-def http_get_text(url, timeout=10):
-    req = urllib.request.Request(url, headers={"User-Agent": "taiwan-open-data-api/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read()
+def _deadline_error():
+    return UpstreamError(
+        "upstream response exceeded absolute deadline "
+        "(slow-drip guard)")
+
+
+def _remaining(deadline):
+    return deadline - time.monotonic()
+
+
+class _DeadlineWatchdog:
+    """Force the absolute deadline while blocked in connect/TLS/headers.
+
+    urllib.request.urlopen does not expose the socket until the
+    response headers are parsed, so nothing can interrupt a drip of
+    header lines. The fetch below therefore pre-connects its own
+    socket and registers it here *before* connect; at the deadline
+    the watchdog shutdown()s it, which wakes the blocked
+    recv/handshake immediately instead of at the next per-recv
+    timeout. Registering after the watchdog fired closes at once.
+
+    The watchdog holds a dup() of the registered socket, never the
+    caller's object: shutdown() on the dup wakes the underlying
+    socket, while the dup fd stays open until the watchdog itself
+    closes it exactly once (claimed under the lock by _fire or
+    cancel). So a concurrent conn.close() + fd reuse by another
+    request can never make the watchdog shutdown() a stranger's fd.
+    """
+
+    def __init__(self, deadline):
+        self._lock = threading.Lock()
+        self._dup = None
+        self._cancelled = False
+        self.fired = False
+        delay = max(0.0, _remaining(deadline))
+        self._timer = threading.Timer(delay, self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    @staticmethod
+    def _close(sock):
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    def register(self, sock):
+        try:
+            dup = sock.dup()
+        except OSError:
+            dup = None
+        with self._lock:
+            # Previous dup (redirect hop / plain->TLS re-register)
+            # and, after cancel, the new dup too: no one will claim
+            # either again, so close them immediately below. Closing
+            # a dup cannot affect the underlying socket.
+            stale = [self._dup]
+            self._dup = dup
+            if self._cancelled:
+                stale.append(dup)
+                self._dup = None
+            fired = self.fired
+        for old in stale:
+            if old is not None:
+                try:
+                    old.close()
+                except OSError:
+                    pass
+        if fired:
+            self._close(sock)
+        return sock
+
+    def _fire(self):
+        with self._lock:
+            if self._cancelled:
+                return
+            self.fired = True
+            dup, self._dup = self._dup, None
+        if dup is not None:
+            self._close(dup)
+
+    def cancel(self):
+        self._timer.cancel()
+        with self._lock:
+            self._cancelled = True
+            dup, self._dup = self._dup, None
+        if dup is not None:
+            try:
+                dup.close()
+            except OSError:
+                pass
+
+
+def _set_resp_socket_timeout(resp, seconds):
+    """Best-effort: reach the socket under an HTTPResponse
+    (fp -> BufferedReader -> SocketIO -> _sock) and cap its timeout.
+    Fakes/plain file objects simply have no socket to cap."""
+    node = getattr(resp, "fp", resp)
+    for _ in range(4):
+        sock = getattr(node, "_sock", None)
+        if sock is not None and hasattr(sock, "settimeout"):
+            try:
+                sock.settimeout(max(0.001, seconds))
+            except OSError:
+                pass
+            return
+        node = getattr(node, "raw", None)
+        if node is None:
+            return
+
+
+def _read_bounded(resp, limit=MAX_UPSTREAM_BYTES, deadline=None,
+                  clock=time.monotonic):
+    """Read at most limit bytes, aborting at the absolute deadline.
+
+    read1() returns after a single underlying recv, so the deadline
+    is re-checked between drips; plain read(n) would keep recv-ing
+    until n bytes/EOF and never surface control to check it."""
+    if deadline is None:
+        deadline = clock() + UPSTREAM_DEADLINE_SECONDS
+    read1 = getattr(resp, "read1", None)
+    chunks, total = [], 0
+    while True:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise _deadline_error()
+        # Shrink the socket timeout to the remaining budget so a
+        # blocking read (incl. chunk-size/trailer framing inside
+        # read1) cannot run a full socket timeout past the deadline.
+        _set_resp_socket_timeout(resp, remaining)
+        want = min(65536, limit + 1 - total)
+        chunk = read1(want) if read1 else resp.read(want)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > limit:
+            raise UpstreamError("upstream response too large")
+    if clock() > deadline:
+        raise _deadline_error()
+    # EOF before the declared Content-Length is satisfied means a
+    # truncated body (incl. watchdog shutdown mid-body): never hand
+    # partial bytes to the caller as success. Chunked bodies have
+    # length None and raise IncompleteRead on truncation instead.
+    remaining_len = getattr(resp, "length", None)
+    if remaining_len:
+        raise UpstreamError("upstream response truncated")
+    return b"".join(chunks)
+
+
+def _https_guard(url):
+    try:
+        u = urllib.parse.urlparse(url)
+        # .port raises ValueError on a malformed/out-of-range port.
+        _ = u.port
+    except ValueError:
+        raise UpstreamError(
+            "upstream URL must be https without credentials") from None
+    if (u.scheme != "https" or not u.hostname
+            or u.username is not None or u.password is not None):
+        raise UpstreamError("upstream URL must be https without credentials")
+    return u
+
+
+# Cap outstanding resolver threads: an abandoned getaddrinfo keeps
+# its slot until the resolver actually returns, so repeated hung
+# DNS cannot accumulate daemon threads without bound. Saturated
+# callers fail within their own deadline instead of spawning more.
+_DNS_SLOTS = threading.BoundedSemaphore(4)
+
+
+def _resolve_upstream(host, port, timeout, deadline):
+    """DNS with an absolute bound. getaddrinfo has no socket for the
+    watchdog to close and ignores socket timeouts, so it runs in a
+    daemon thread joined only for the remaining budget; on expiry
+    the fetch aborts at the deadline and the daemon is abandoned
+    (bounded by _DNS_SLOTS, released by the worker when it returns)."""
+    budget = min(timeout, _remaining(deadline))
+    if budget <= 0:
+        raise _deadline_error()
+    if not _DNS_SLOTS.acquire(timeout=budget):
+        if _remaining(deadline) <= 0:
+            raise _deadline_error()
+        raise TimeoutError("upstream DNS resolution timed out")
+    budget = min(timeout, _remaining(deadline))
+    if budget <= 0:
+        _DNS_SLOTS.release()
+        raise _deadline_error()
+    result = {}
+
+    def run():
+        try:
+            result["addrs"] = socket.getaddrinfo(
+                host, port, type=socket.SOCK_STREAM)
+        except BaseException as exc:  # surfaced on the caller thread
+            result["error"] = exc
+        finally:
+            _DNS_SLOTS.release()
+
+    thread = threading.Thread(target=run, daemon=True,
+                              name="upstream-dns")
+    try:
+        thread.start()
+    except BaseException:
+        _DNS_SLOTS.release()
+        raise
+    thread.join(budget)
+    if thread.is_alive():
+        if _remaining(deadline) <= 0:
+            raise _deadline_error()
+        raise TimeoutError("upstream DNS resolution timed out")
+    if "error" in result:
+        raise result["error"]
+    if not result.get("addrs"):
+        raise OSError("upstream DNS resolution returned no addresses")
+    return result["addrs"]
+
+
+def _connect_https(host, port, timeout, deadline, watchdog):
+    """TCP+TLS to host:port, every step capped at the remaining
+    deadline budget and interruptible by the watchdog (the plain
+    socket is registered before connect, the TLS socket right after
+    the handshake). Returns the connected TLS socket."""
+    addrs = _resolve_upstream(host, port, timeout, deadline)
+    last_exc = None
+    for family, socktype, proto, _canon, sockaddr in addrs:
+        remaining = _remaining(deadline)
+        if remaining <= 0:
+            raise _deadline_error()
+        sock = socket.socket(family, socktype, proto)
+        watchdog.register(sock)
+        connected = False
+        try:
+            sock.settimeout(min(timeout, remaining))
+            sock.connect(sockaddr)
+            connected = True
+            remaining = _remaining(deadline)
+            if remaining <= 0:
+                raise _deadline_error()
+            # Cap the handshake at the remaining budget; a drip of
+            # handshake bytes is cut by the watchdog at the deadline.
+            sock.settimeout(min(timeout, remaining))
+            tls = ssl.create_default_context().wrap_socket(
+                sock, server_hostname=host)
+        except BaseException as exc:
+            _DeadlineWatchdog._close(sock)
+            if watchdog.fired or _remaining(deadline) <= 0:
+                raise _deadline_error() from None
+            if connected:
+                # TLS failure is a property of the host/cert, not of
+                # this address; do not retry it per resolved address.
+                raise
+            last_exc = exc
+            continue
+        watchdog.register(tls)
+        return tls
+    if last_exc is not None:
+        raise last_exc
+    raise OSError("upstream connection failed")
+
+
+def _fetch_upstream(url, timeout, deadline):
+    """GET url (https only, redirects followed within the same
+    absolute deadline) and return the bounded body bytes."""
+    if timeout is None:
+        timeout = UPSTREAM_DEADLINE_SECONDS
+    watchdog = _DeadlineWatchdog(deadline)
+    try:
+        current = url
+        for hop in range(MAX_UPSTREAM_REDIRECTS + 1):
+            u = _https_guard(current)
+            host, port = u.hostname, u.port or 443
+            remaining = _remaining(deadline)
+            if remaining <= 0:
+                raise _deadline_error()
+            conn = None
+            try:
+                sock = _connect_https(host, port, timeout, deadline,
+                                      watchdog)
+                conn = http.client.HTTPSConnection(
+                    host, port, timeout=min(timeout, remaining))
+                conn.sock = sock  # pre-connected; request() won't dial
+                path = u.path or "/"
+                if u.query:
+                    path += "?" + u.query
+                remaining = _remaining(deadline)
+                if remaining <= 0:
+                    raise _deadline_error()
+                sock.settimeout(min(timeout, remaining))
+                conn.request("GET", path, headers={
+                    "User-Agent": "taiwan-open-data-api/1.0",
+                    "Accept-Encoding": "identity",
+                    "Connection": "close",
+                })
+                # Headers phase: shrink the per-recv timeout to the
+                # remaining budget; the watchdog cuts a header drip
+                # (each line inside that timeout) at the deadline.
+                remaining = _remaining(deadline)
+                if remaining <= 0:
+                    raise _deadline_error()
+                sock.settimeout(min(timeout, remaining))
+                resp = conn.getresponse()
+                location = resp.getheader("Location")
+                if resp.status in _REDIRECT_STATUSES and location:
+                    resp.close()
+                    if hop >= MAX_UPSTREAM_REDIRECTS:
+                        raise UpstreamError(
+                            "upstream redirected too many times")
+                    current = urllib.parse.urljoin(current, location)
+                    continue
+                if not 200 <= resp.status < 300:
+                    raise UpstreamError(
+                        f"upstream returned HTTP {resp.status}")
+                return _read_bounded(resp, deadline=deadline)
+            except UpstreamError:
+                raise
+            except (OSError, http.client.HTTPException) as exc:
+                if watchdog.fired or _remaining(deadline) <= 0:
+                    raise _deadline_error() from None
+                if not isinstance(exc, OSError):
+                    raise UpstreamError(
+                        "upstream returned malformed HTTP response"
+                    ) from None
+                raise
+            except (ValueError, UnicodeError):
+                # Malformed redirect Location / IDNA / request target
+                # from the upstream is an upstream fault (502), not
+                # caller input (400). UpstreamError handled above.
+                raise UpstreamError(
+                    "upstream returned malformed redirect or URL"
+                ) from None
+            finally:
+                if conn is not None:
+                    conn.close()
+        raise UpstreamError("upstream redirected too many times")
+    finally:
+        watchdog.cancel()
+
+
+def http_get_json(url, timeout=10, deadline_seconds=None):
+    _https_guard(url)
+    if deadline_seconds is None:
+        deadline_seconds = UPSTREAM_DEADLINE_SECONDS
+    deadline = time.monotonic() + deadline_seconds
+    raw = _fetch_upstream(url, timeout, deadline)
+    try:
+        return json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise UpstreamError(f"upstream returned non-JSON: {exc}") from None
+
+
+def http_get_text(url, timeout=10, deadline_seconds=None):
+    _https_guard(url)
+    if deadline_seconds is None:
+        deadline_seconds = UPSTREAM_DEADLINE_SECONDS
+    deadline = time.monotonic() + deadline_seconds
+    raw = _fetch_upstream(url, timeout, deadline)
     for enc in ("utf-8-sig", "big5"):
         try:
             return raw.decode(enc)
@@ -291,13 +700,13 @@ def parse_iso_date(value, field="date"):
     """Strict YYYY-MM-DD within a sane year range; shared by every
     date endpoint so 2026-02-30 and 2026-2-3 are both 400s."""
     if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-        raise ValueError(f"{field} must be YYYY-MM-DD, got {value!r}")
+        raise InvalidRequest(f"{field} must be YYYY-MM-DD, got {value!r}")
     try:
         parsed = date.fromisoformat(value)
     except ValueError:
-        raise ValueError(f"{field} is not a real calendar date: {value}") from None
+        raise InvalidRequest(f"{field} is not a real calendar date: {value}") from None
     if not 2000 <= parsed.year <= 2100:
-        raise ValueError(f"{field} year must be between 2000 and 2100")
+        raise InvalidRequest(f"{field} year must be between 2000 and 2100")
     return parsed
 
 
@@ -332,7 +741,6 @@ def parse_dgpa_csv(text):
             "date": iso,
             "weekday": parsed.strftime("%A"),
             "is_holiday": is_holiday,
-            "is_weekend": parsed.weekday() >= 5,
             "is_makeup_workday": (not is_holiday) and "補行上班" in note,
             "name_en": HOLIDAY_NAMES_EN.get(note, note or None),
             "name_zh": note or None,
@@ -441,15 +849,16 @@ def holiday_check(iso):
     day = cal.get(iso)
     if day is None:
         raise ServiceUnavailable(f"no calendar data for {iso}")
-    if complete or day["is_holiday"]:
-        # Complete data, or a weekend (certain even without holiday data).
+    if complete:
         is_holiday, is_workday = day["is_holiday"], not day["is_holiday"]
+        is_makeup = day.get("is_makeup_workday", False)
     else:
-        # Weekday in a year with no holiday data: unknown, not "workday".
-        is_holiday = is_workday = None
+        # Incomplete year: a weekend may be a make-up workday and a
+        # weekday may be an unlisted holiday; report unknown (astra P2).
+        is_holiday = is_workday = is_makeup = None
     return {"date": iso, "weekday": parsed.strftime("%A"),
             "is_holiday": is_holiday, "is_workday": is_workday,
-            "is_makeup_workday": day.get("is_makeup_workday", False),
+            "is_makeup_workday": is_makeup,
             "name_en": day.get("name_en"),
             "data_status": status, "data_complete": complete}
 
@@ -470,6 +879,148 @@ def next_holiday(from_iso):
         f"no upcoming named holiday in calendar data after {from_iso}; "
         f"bundled years: {sorted(BUNDLED_HOLIDAYS)} — refresh calendar "
         "or set HOLIDAY_CSV_URL")
+
+
+# --------------------------------------------------------------------------
+# 1b) Workday calculator — count / add working days over the same
+# calendar index (per-year {iso: day} dicts, O(1) lookup per day).
+# Unknown years are never guessed: count returns workdays:null with the
+# known/unknown split, add refuses (503) rather than landing on a
+# weekday whose holiday status is unknown.
+# --------------------------------------------------------------------------
+MAX_COUNT_DAYS = 1827   # ~5 years incl. leap days; bounds per-request work
+MAX_ADD_WORKDAYS = 365
+
+
+def _day_status(day, complete):
+    """(is_workday, certain). In an incomplete year nothing is certain:
+    a weekday may be an unlisted holiday and a weekend day may be a
+    make-up workday, so weekends are reported as probably-off but
+    uncertain, weekdays as unknown (None)."""
+    if complete:
+        return not day["is_holiday"], True
+    if day["is_holiday"]:  # weekend in weekends-only data
+        return False, False
+    return None, False
+
+
+def _calendar_index(years):
+    """{year: (calendar, status, complete)} fetched once per year."""
+    return {y: _calendar_with_status(y) for y in years}
+
+
+def count_workdays(from_iso, to_iso):
+    """Inclusive workday count between two dates (from <= to)."""
+    start = parse_iso_date(from_iso, field="from")
+    end = parse_iso_date(to_iso, field="to")
+    if end < start:
+        raise InvalidRequest("to must be on or after from")
+    span = (end - start).days + 1
+    if span > MAX_COUNT_DAYS:
+        raise InvalidRequest(
+            f"range too large: {span} days (max {MAX_COUNT_DAYS}); "
+            "split the query")
+    index = _calendar_index(range(start.year, end.year + 1))
+    workdays = holidays = unknown = 0
+    statuses = set()
+    d = start
+    while d <= end:
+        cal, status, complete = index[d.year]
+        statuses.add(status)
+        st, certain = _day_status(cal[d.isoformat()], complete)
+        if not certain:
+            unknown += 1  # uncertain day: total must be null
+            if st:
+                workdays += 1
+            elif st is False:
+                holidays += 1
+        elif st:
+            workdays += 1
+        else:
+            holidays += 1
+        d += timedelta(days=1)
+    return {
+        "from": from_iso, "to": to_iso, "calendar_days": span,
+        # null (not a partial sum dressed as a total) when any weekday
+        # in range has unknown holiday status.
+        "workdays": workdays if unknown == 0 else None,
+        "known_workdays": workdays, "days_off": holidays,
+        "unknown_days": unknown,
+        "data_status": statuses.pop() if len(statuses) == 1 else "mixed",
+        "data_complete": unknown == 0,
+    }
+
+
+def add_workdays(from_iso, n):
+    """Date n workdays after from_iso (negative = before; 0 = same date,
+    even if it is a day off — documented, no silent roll-forward).
+
+    Batch BY (additive): also explain the result, so a delivery/SLA
+    promise can say *why* the date moved without extra quota calls.
+    `days_off_skipped` counts every non-workday strictly between the
+    start and result dates (weekends + named holidays; the start and
+    result dates themselves are never counted, and n=0 skips nothing).
+    `holidays_skipped` lists the named holidays among them, in
+    chronological order even when n is negative. Invariant:
+    |result - start| in calendar days == |n| + days_off_skipped."""
+    start = parse_iso_date(from_iso, field="date")
+    if isinstance(n, bool) or not isinstance(n, int):
+        raise InvalidRequest("days must be an integer")
+    if abs(n) > MAX_ADD_WORKDAYS:
+        raise InvalidRequest(f"days must be between -{MAX_ADD_WORKDAYS} and "
+                         f"{MAX_ADD_WORKDAYS}")
+    if n == 0:
+        cal, status, complete = _calendar_with_status(start.year)
+        return {"date": from_iso, "days": 0, "result": from_iso,
+                "result_weekday": start.strftime("%A"),
+                "result_is_workday": _day_status(cal[from_iso], complete)[0],
+                "days_off_skipped": 0, "holidays_skipped": [],
+                "data_status": status, "data_complete": complete}
+    step = 1 if n > 0 else -1
+    remaining = abs(n)
+    d, index, statuses = start, {}, set()
+    skipped = []  # named holidays passed over, traversal order
+    # Hard iteration bound: 365 workdays span < 800 calendar days even
+    # across Lunar New Year breaks; never loop unbounded.
+    for _ in range(1200):
+        d += timedelta(days=step)
+        if not 2000 <= d.year <= 2100:
+            raise ServiceUnavailable(
+                "workday result outside supported year range 2000-2100")
+        if d.year not in index:
+            index[d.year] = _calendar_with_status(d.year)
+        cal, status, complete = index[d.year]
+        statuses.add(status)
+        st, certain = _day_status(cal[d.isoformat()], complete)
+        if not certain:
+            raise ServiceUnavailable(
+                f"cannot add {n} workdays from {from_iso}: holiday data "
+                f"for {d.year} is incomplete (holiday/make-up status "
+                "unknown); refresh calendar or set HOLIDAY_CSV_URL")
+        if st:
+            remaining -= 1
+            if remaining == 0:
+                # Chronological even for negative n (traversal was
+                # backwards); buyers render this list as-is.
+                skipped.sort(key=lambda h: h["date"])
+                return {"date": from_iso, "days": n,
+                        "result": d.isoformat(),
+                        "result_weekday": d.strftime("%A"),
+                        "result_is_workday": True,
+                        # Every stepped day was either a counted workday
+                        # or a skipped day off; no third possibility.
+                        "days_off_skipped": abs((d - start).days) - abs(n),
+                        "holidays_skipped": skipped,
+                        "data_status": (statuses.pop()
+                                        if len(statuses) == 1 else "mixed"),
+                        "data_complete": True}
+        else:
+            day = cal[d.isoformat()]
+            if day.get("name_en"):
+                skipped.append({"date": d.isoformat(),
+                                "weekday": d.strftime("%A"),
+                                "name_en": day["name_en"]})
+    raise ServiceUnavailable("workday search exceeded safety bound")
 
 
 # --------------------------------------------------------------------------
@@ -512,6 +1063,10 @@ def validate_cwa_payload(payload, now=None):
     locations = (payload.get("records") or {}).get("location")
     if not isinstance(locations, list) or not locations:
         raise UpstreamError("CWA payload has no records.location list")
+    names = [loc.get("locationName") for loc in locations
+             if isinstance(loc, dict)]
+    if len(names) != len(set(names)):
+        raise UpstreamError("CWA payload has duplicate locationName entries")
     by_name = {loc.get("locationName"): loc for loc in locations
                if isinstance(loc, dict)}
     missing = [zh for zh in CITY_EN_TO_ZH.values() if zh not in by_name]
@@ -585,11 +1140,12 @@ def parse_cwa_forecast(payload, city_en):
 def weather_forecast(city_en):
     city_en = next((c for c in CITY_EN_TO_ZH if c.lower() == city_en.strip().lower()), city_en)
     if city_en not in CITY_EN_TO_ZH:
-        raise ValueError(f"unknown city; valid: {sorted(CITY_EN_TO_ZH)}")
+        raise InvalidRequest(f"unknown city; valid: {sorted(CITY_EN_TO_ZH)}")
     if DEMO_MODE:
         payload = load_fixture("cwa_forecast.json")  # 503 if not shipped
         out = parse_cwa_forecast(payload, city_en)
         out["data_status"] = "demo_fixture_not_live"
+        out["cache_status"] = "demo_fixture"
         out["fetched_at"] = None
         return out
     if not CWA_API_KEY:
@@ -669,7 +1225,7 @@ def parse_cbc_rate(payload):
     if age > 14:  # discontinued/stale upstream must not pose as live
         raise UpstreamError(
             f"CBC rate stale: latest {latest.isoformat()} ({age}d old)")
-    if age < -1:
+    if age < 0:
         raise UpstreamError(
             f"CBC rate date in the future: {latest.isoformat()}")
     return {"date": latest.isoformat(), "pair": "USD/TWD", "rate": rate,
@@ -692,6 +1248,7 @@ def fx_usd_twd():
                "pair": "USD/TWD", "rate": float(v),
                "meaning": "TWD per 1 USD, interbank spot closing rate"}
         out["data_status"] = "demo_fixture_not_live"
+        out["cache_status"] = "demo_fixture"
         out["fetched_at"] = None
         return out
     # Parse/validate inside the fetcher: an error page or stale table
@@ -713,19 +1270,144 @@ def fx_usd_twd():
 def fx_convert(amount, from_cur, to_cur):
     # Validate everything caller-controlled before any upstream I/O.
     if (from_cur, to_cur) not in (("USD", "TWD"), ("TWD", "USD")):
-        raise ValueError("only USD<->TWD supported")
+        raise InvalidRequest("only USD<->TWD supported")
     if isinstance(amount, bool) or not isinstance(amount, (int, float)) \
             or not math.isfinite(amount) or amount < 0:
-        raise ValueError("amount must be a finite number >= 0")
+        raise InvalidRequest("amount must be a finite number >= 0")
     fx = fx_usd_twd()
     rate = fx["rate"]
     result = amount * rate if from_cur == "USD" else amount / rate
     if not math.isfinite(result):
-        raise ValueError("converted amount is too large (overflow)")
+        raise InvalidRequest("converted amount is too large (overflow)")
     return {"amount": amount, "from": from_cur, "to": to_cur,
             "rate_usd_twd": rate, "result": round(result, 4),
             "rate_date": fx["date"], "data_status": fx["data_status"],
+            "cache_status": fx.get("cache_status"),
             "fetched_at": fx.get("fetched_at")}
+
+
+# --------------------------------------------------------------------------
+# 4) Coverage — what data this deployment can authoritatively answer,
+# from which source/version, and when it last refreshed. Lets
+# subscribers check holiday-year coverage before scheduling/payroll
+# runs instead of discovering null/503 mid-batch. Never exposes
+# secrets, API keys or configured URLs (only configured booleans).
+# --------------------------------------------------------------------------
+def _freshness_of(peeked):
+    """Freshness fields from ONE cache snapshot, so a concurrent
+    refresh cannot pair an old value with a new timestamp."""
+    if peeked is None:
+        return {"last_refresh": None, "cache_age_seconds": None}
+    _value, fetched_at, age = peeked
+    return {"last_refresh": fetched_at, "cache_age_seconds": round(age)}
+
+
+def _csv_revision(days, complete_years):
+    """Content hash identifying the exact official-CSV calendar in
+    cache (refresh time alone is not a dataset version: the source
+    file can change without the fetch time explaining what changed)."""
+    rows = sorted(
+        (iso, bool(v.get("is_holiday")), bool(v.get("is_makeup_workday")),
+         v.get("name_zh") or v.get("name_en") or "")
+        for iso, v in days.items() if int(iso[:4]) in complete_years)
+    digest = hashlib.sha256(
+        json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()
+    return f"sha256:{digest}"
+
+
+def coverage():
+    bundled_years = sorted(BUNDLED_HOLIDAYS)
+    csv_years, csv_status, csv_revision = [], "not_configured", None
+    holiday_freshness = _freshness_of(CACHE.peek("holidays-csv"))
+    if DEMO_MODE:
+        csv_status = "demo_mode"
+    elif HOLIDAY_CSV_URL:
+        # Same cached fetch the holiday endpoints use (24h TTL, bounded
+        # stale): coverage reports the years that fetch actually covers.
+        # A failed fetch degrades this section, never the whole response,
+        # and the error detail is withheld (it can embed the source URL).
+        try:
+            days, state, fetched_at = CACHE.get_or_fetch(
+                "holidays-csv", 24 * 3600, _fetch_holiday_csv,
+                max_stale_age_seconds=7 * 24 * 3600)
+            # Parsing/completeness/hash inside the degradation boundary:
+            # malformed cached output degrades, never 500s coverage.
+            csv_years = sorted(y for y in {int(d[:4]) for d in days}
+                               if _csv_covers_year(days, y))
+            csv_revision = _csv_revision(days, set(csv_years))
+        except Exception:
+            csv_years, csv_revision = [], None
+            csv_status = "unavailable_bundled_fallback"
+        else:
+            csv_status = "stale" if state == "stale" else "ok"
+            holiday_freshness = {
+                "last_refresh": fetched_at,
+                "cache_age_seconds": _freshness_of(
+                    CACHE.peek("holidays-csv"))["cache_age_seconds"]}
+    authoritative = sorted(set(bundled_years) | set(csv_years))
+    weather_status = ("demo_fixture_not_live" if DEMO_MODE
+                      else "live_upstream_configured" if CWA_API_KEY
+                      else "not_configured")
+    fx_peek = CACHE.peek("cbc-closing-rate")
+    return {
+        "service": "taiwan-open-data-api",
+        "version": API_VERSION,
+        "generated_at": taipei_now().isoformat(timespec="seconds"),
+        "timezone": "Asia/Taipei",
+        "demo_mode": DEMO_MODE,
+        "endpoints": sorted(ROUTES),
+        "holidays": {
+            "source": "DGPA government work calendar",
+            "dataset": "data.gov.tw dataset 14718",
+            "license": "OGDL-Taiwan-1.0",
+            "bundled_years": bundled_years,
+            "bundled_calendar_version": BUNDLED_CALENDAR_VERSION,
+            "official_csv_configured": bool(HOLIDAY_CSV_URL) and not DEMO_MODE,
+            "official_csv_status": csv_status,
+            "official_csv_complete_years": csv_years,
+            "official_csv_revision": csv_revision,
+            # Years whose every day is known (named holidays + make-up
+            # workdays). Outside these, weekday status is null/503,
+            # never guessed — see data_complete on holiday responses.
+            "authoritative_years": authoritative,
+            "data_status_by_year": {
+                str(y): ("official_csv" if y in csv_years else "bundled")
+                for y in authoritative},
+            **holiday_freshness,
+        },
+        "weather": {
+            "source": "Central Weather Administration (CWA)",
+            "dataset": "opendata.cwa.gov.tw F-C0032-001",
+            "license": "OGDL-Taiwan-1.0",
+            "forecast": "36-hour, 22 counties/cities",
+            "cities": len(CITY_EN_TO_ZH),
+            "data_status": weather_status,
+            "cache_ttl_seconds": 30 * 60,
+            **_freshness_of(CACHE.peek("cwa-f0032")),
+        },
+        "fx": {
+            "source": "Central Bank of the Republic of China (Taiwan) (CBC)",
+            "dataset": "NTD/USD interbank spot closing rate",
+            "license": "OGDL-Taiwan-1.0",
+            "pair": "USD/TWD",
+            "data_status": ("demo_fixture_not_live" if DEMO_MODE
+                            else "live_upstream_configured"),
+            # Rate date of the cached value, if any (null until first
+            # fetch after a restart); coverage itself never fetches FX.
+            "cached_rate_date": (fx_peek[0].get("date")
+                                 if fx_peek and isinstance(fx_peek[0], dict)
+                                 else None),
+            "cache_ttl_seconds": 3600,
+            "stale_rejected_after_days": 14,
+            **_freshness_of(fx_peek),
+        },
+        "limits": {
+            "workdays_count_max_calendar_days": MAX_COUNT_DAYS,
+            "workdays_add_max_abs_days": MAX_ADD_WORKDAYS,
+            "supported_year_range": [2000, 2100],
+        },
+        "attribution": ATTRIBUTION,
+    }
 
 
 # --------------------------------------------------------------------------
@@ -760,25 +1442,33 @@ def route(path):
 @route("/health")
 def health(q):
     return 200, {"status": "ok", "service": "taiwan-open-data-api",
-                 "version": "1.0.0", "demo_mode": DEMO_MODE,
+                 "version": API_VERSION, "demo_mode": DEMO_MODE,
                  "gateway_auth_configured": bool((PROXY_SECRET or "").strip())}
+
+
+@route("/v1/coverage")
+def coverage_route(q):
+    # Protected like every /v1 endpoint (only /health is public):
+    # coverage reveals deployment configuration shape, so it stays
+    # behind the gateway even though it contains no secrets.
+    return 200, coverage()
 
 
 @route("/v1/holidays")
 def holidays(q):
     raw = q.get("year", [str(taipei_today().year)])[0]
     if not re.fullmatch(r"\d{4}", str(raw)):
-        raise ValueError("year must be a 4-digit year")
+        raise InvalidRequest("year must be a 4-digit year")
     year = int(raw)
     if not 2000 <= year <= 2100:
-        raise ValueError("year must be between 2000 and 2100")
+        raise InvalidRequest("year must be between 2000 and 2100")
     return 200, {**holidays_for_year(year), "attribution": ATTRIBUTION["holidays"]}
 
 
 @route("/v1/holidays/check")
 def holidays_check(q):
     if "date" not in q:
-        raise ValueError("missing required query parameter: date (YYYY-MM-DD)")
+        raise InvalidRequest("missing required query parameter: date (YYYY-MM-DD)")
     iso = q["date"][0]
     parse_iso_date(iso)
     return 200, {**holiday_check(iso), "attribution": ATTRIBUTION["holidays"]}
@@ -791,6 +1481,27 @@ def holidays_next(q):
     return 200, {**next_holiday(from_iso), "attribution": ATTRIBUTION["holidays"]}
 
 
+@route("/v1/workdays/count")
+def workdays_count(q):
+    for name in ("from", "to"):
+        if name not in q:
+            raise InvalidRequest(
+                f"missing required query parameter: {name} (YYYY-MM-DD)")
+    return 200, {**count_workdays(q["from"][0], q["to"][0]),
+                 "attribution": ATTRIBUTION["holidays"]}
+
+
+@route("/v1/workdays/add")
+def workdays_add(q):
+    if "date" not in q:
+        raise InvalidRequest("missing required query parameter: date (YYYY-MM-DD)")
+    raw = q.get("days", ["1"])[0]
+    if not re.fullmatch(r"-?\d+", str(raw)):
+        raise InvalidRequest("days must be an integer")
+    return 200, {**add_workdays(q["date"][0], int(raw)),
+                 "attribution": ATTRIBUTION["holidays"]}
+
+
 @route("/v1/weather/forecast")
 def weather(q):
     city = q.get("city", ["Taipei"])[0]
@@ -799,7 +1510,8 @@ def weather(q):
 
 @route("/v1/weather/cities")
 def cities(q):
-    return 200, {"cities": sorted(CITY_EN_TO_ZH)}
+    return 200, {"cities": sorted(CITY_EN_TO_ZH),
+                 "attribution": ATTRIBUTION["weather"]}
 
 
 @route("/v1/fx/usd-twd")
@@ -810,11 +1522,58 @@ def fx(q):
 @route("/v1/fx/convert")
 def convert(q):
     if "amount" not in q:
-        raise ValueError("missing required query parameter: amount")
-    amount = float(q["amount"][0])
+        raise InvalidRequest("missing required query parameter: amount")
+    try:
+        amount = float(q["amount"][0])
+    except ValueError:
+        raise InvalidRequest("amount must be a number") from None
     return 200, {**fx_convert(amount, q.get("from", ["USD"])[0].upper(),
                               q.get("to", ["TWD"])[0].upper()),
                  "attribution": ATTRIBUTION["fx"]}
+
+
+# Canonical failure contract (Batch K): every error body carries a
+# stable machine-readable `code` + `retryable` alongside the human
+# `error` message (kept for backward compatibility). Clients branch
+# on status/code, never on message text. api-manifest.json and the
+# OpenAPI error responses are generated from these two dicts by
+# tools/build_manifest.py; tests fail if they drift.
+ERROR_CONTRACT = {
+    400: {"code": "invalid_request", "retryable": False,
+          "meaning": "Bad/missing input; fix the request, do not retry as-is."},
+    403: {"code": "gateway_auth_required", "retryable": False,
+          "meaning": "Call through the RapidAPI gateway with a valid key."},
+    404: {"code": "not_found", "retryable": False,
+          "meaning": "Unknown path (only revealed after gateway auth)."},
+    405: {"code": "method_not_allowed", "retryable": False,
+          "meaning": "Only GET is supported (HEAD only on /health)."},
+    500: {"code": "internal_error", "retryable": False,
+          "meaning": "Unexpected server fault; details are not exposed."},
+    502: {"code": "upstream_unavailable", "retryable": True,
+          "meaning": "Live upstream failed or returned unusable data; retry later."},
+    503: {"code": "service_unavailable", "retryable": True,
+          "meaning": "Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately."},
+}
+# Error statuses each endpoint can actually return (404/405 are global).
+ENDPOINT_ERRORS = {
+    "/v1/coverage": [403, 500],
+    "/v1/holidays": [400, 403, 500, 502],
+    "/v1/holidays/check": [400, 403, 500, 502, 503],
+    "/v1/holidays/next": [400, 403, 500, 502, 503],
+    "/v1/workdays/count": [400, 403, 500, 502],
+    "/v1/workdays/add": [400, 403, 500, 502, 503],
+    "/v1/weather/forecast": [400, 403, 500, 502, 503],
+    "/v1/weather/cities": [403, 500],
+    "/v1/fx/usd-twd": [403, 500, 502, 503],
+    "/v1/fx/convert": [400, 403, 500, 502, 503],
+}
+
+
+def error_body(status, message, **extra):
+    spec = ERROR_CONTRACT[status]
+    return {"error": message, "code": spec["code"],
+            "retryable": spec["retryable"], **extra}
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -829,36 +1588,55 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "public, max-age=60")
             self.send_header("Content-Length", "0")
             self.end_headers()
-        else:
-            self.send_response(404); self.end_headers()
+        else:  # HEAD is health-only; headers-only 405 (no body on HEAD)
+            self.send_response(405)
+            self.send_header("Allow", "GET")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    def _method_not_allowed(self):
+        self._send(405, error_body(
+            405, "method not allowed; use GET"), extra_headers={"Allow": "GET"})
+
+    do_POST = do_PUT = do_PATCH = do_DELETE = do_OPTIONS = do_TRACE = _method_not_allowed
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path, query = parsed.path.rstrip("/") or "/", urllib.parse.parse_qs(parsed.query)
         public = path == "/health"
         if not public and not authorized(self.headers):
-            return self._send(403, {"error": "direct access forbidden; "
-                                            "use the RapidAPI gateway"})
+            return self._send(403, error_body(
+                403, "direct access forbidden; use the RapidAPI gateway"))
         fn = ROUTES.get(path)
         if fn is None:
-            return self._send(404, {"error": "not found",
-                                    "endpoints": sorted(ROUTES)})
+            return self._send(404, error_body(
+                404, "not found", endpoints=sorted(ROUTES)))
         try:
             status, body = fn(query)
         except ServiceUnavailable as exc:
-            return self._send(503, {"error": str(exc),
-                                    "data_status": "unavailable"})
+            return self._send(503, error_body(
+                503, str(exc), data_status="unavailable"))
         except UpstreamError as exc:  # upstream fault, not caller's input
-            return self._send(502, {"error": f"upstream unavailable: {exc}",
-                                    "data_status": "unavailable"})
-        except (KeyError, ValueError) as exc:
-            return self._send(400, {"error": str(exc)})
-        except Exception as exc:  # upstream failure with no stale cache
-            return self._send(502, {"error": f"upstream unavailable: {exc}",
-                                    "data_status": "unavailable"})
+            return self._send(502, error_body(
+                502, f"upstream unavailable: {exc}",
+                data_status="unavailable"))
+        except InvalidRequest as exc:
+            return self._send(400, error_body(400, str(exc)))
+        except OSError as exc:
+            # Network/timeout talking to an upstream. Never echo str(exc):
+            # it can embed the upstream URL (and its API key).
+            return self._send(502, error_body(
+                502, f"upstream unavailable: network error "
+                     f"({type(exc).__name__})",
+                data_status="unavailable"))
+        except Exception:
+            # Programming fault, not the caller's or upstream's: honest
+            # 500, no internals leaked. (Was: mislabelled 502 + str(exc).)
+            return self._send(500, error_body(500, "internal error"))
         self._send(status, body, public=public)
 
-    def _send(self, status, body, public=False):
+    def _send(self, status, body, public=False, extra_headers=None):
         # allow_nan=False: never emit non-standard JSON Infinity/NaN.
         data = json.dumps(body, ensure_ascii=False,
                           allow_nan=False).encode("utf-8")
@@ -874,6 +1652,8 @@ class Handler(BaseHTTPRequestHandler):
             cache_control = "private, max-age=300"
         self.send_header("Cache-Control", cache_control)
         self.send_header("Content-Length", str(len(data)))
+        for k, v in (extra_headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 

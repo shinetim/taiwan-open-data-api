@@ -1,1 +1,1525 @@
-{"info":{"description":"English-language API over Taiwan government open data (OGDL-Taiwan-1.0, attribution in every response): official public holidays & workday checks, 36-hour weather forecast for all 22 counties/cities, and the central bank's daily USD/TWD closing rate with conversion.","title":"Taiwan Open Data API — Holidays, Weather, USD/TWD","version":"1.0.0"},"openapi":"3.0.3","paths":{"/v1/fx/convert":{"get":{"parameters":[{"in":"query","name":"amount","required":true,"schema":{"example":100,"type":"number"}},{"in":"query","name":"from","schema":{"enum":["USD","TWD"],"type":"string"}},{"in":"query","name":"to","schema":{"enum":["USD","TWD"],"type":"string"}}],"responses":{"200":{"description":"Converted amount"}},"summary":"Convert USD<->TWD at official rate"}},"/v1/fx/usd-twd":{"get":{"responses":{"200":{"description":"Rate + date"}},"summary":"Latest official USD/TWD closing rate (CBC)"}},"/v1/holidays":{"get":{"parameters":[{"in":"query","name":"year","schema":{"example":2026,"type":"integer"}}],"responses":{"200":{"description":"Holiday list with English names, make-up workdays, attribution"}},"summary":"Public holidays for a year"}},"/v1/holidays/check":{"get":{"parameters":[{"in":"query","name":"date","required":true,"schema":{"example":"2026-10-09","type":"string"}}],"responses":{"200":{"description":"is_holiday / is_workday / name_en"}},"summary":"Is this date a holiday/workday in Taiwan?"}},"/v1/holidays/next":{"get":{"parameters":[{"in":"query","name":"from","schema":{"example":"2026-12-11","type":"string"}}],"responses":{"200":{"description":"Next holiday"}},"summary":"Next public holiday after a date"}},"/v1/weather/cities":{"get":{"responses":{"200":{"description":"22 counties/cities"}},"summary":"List supported cities"}},"/v1/weather/forecast":{"get":{"parameters":[{"in":"query","name":"city","schema":{"example":"Taipei","type":"string"}}],"responses":{"200":{"description":"Forecast periods: weather, rain probability, min/max °C"}},"summary":"36-hour forecast by city (English city names)"}}},"servers":[{"url":"https://REPLACE-WITH-DEPLOYED-HOST"}]}
+{
+  "info": {
+    "description": "API with English field names over Taiwan government open data (weather descriptions and *_zh fields remain in Chinese; unmapped holiday notes can remain Chinese in name_en) (OGDL-Taiwan-1.0, attribution in every /v1 data response): official public holidays & workday checks, 36-hour weather forecast for all 22 counties/cities, and the central bank's daily USD/TWD closing rate with conversion.",
+    "title": "Taiwan Open Data API — Holidays, Weather, USD/TWD",
+    "version": "1.2.1"
+  },
+  "openapi": "3.0.3",
+  "paths": {
+    "/v1/fx/convert": {
+      "get": {
+        "parameters": [
+          {
+            "name": "amount",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "example": 100,
+              "type": "number"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "USD",
+                "TWD"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "USD",
+                "TWD"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Converted amount",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "amount",
+                    "attribution",
+                    "cache_status",
+                    "data_status",
+                    "fetched_at",
+                    "from",
+                    "rate_date",
+                    "rate_usd_twd",
+                    "result",
+                    "to"
+                  ],
+                  "properties": {
+                    "amount": {
+                      "type": "number"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "rate_usd_twd": {
+                      "type": "number"
+                    },
+                    "result": {
+                      "type": "number"
+                    },
+                    "rate_date": {
+                      "type": "string"
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "cache_status": {
+                      "type": "string"
+                    },
+                    "fetched_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable — Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Convert USD<->TWD at official rate",
+        "operationId": "getFxConvert"
+      }
+    },
+    "/v1/fx/usd-twd": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Rate + date",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "cache_status",
+                    "data_status",
+                    "date",
+                    "fetched_at",
+                    "meaning",
+                    "pair",
+                    "rate"
+                  ],
+                  "properties": {
+                    "date": {
+                      "type": "string"
+                    },
+                    "pair": {
+                      "type": "string"
+                    },
+                    "rate": {
+                      "type": "number"
+                    },
+                    "meaning": {
+                      "type": "string"
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "cache_status": {
+                      "type": "string"
+                    },
+                    "fetched_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable — Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "CBC daily official USD/TWD closing rate (check rate date and freshness/status fields)",
+        "operationId": "getFxUsdTwd"
+      }
+    },
+    "/v1/holidays": {
+      "get": {
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "example": 2026,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Holiday list with English names, make-up workdays, attribution",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "data_complete",
+                    "data_status",
+                    "holiday_count_including_weekends",
+                    "holidays",
+                    "makeup_workdays",
+                    "year"
+                  ],
+                  "properties": {
+                    "year": {
+                      "type": "integer"
+                    },
+                    "holidays": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "date",
+                          "is_holiday",
+                          "is_makeup_workday",
+                          "is_weekend",
+                          "name_en",
+                          "weekday"
+                        ],
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "weekday": {
+                            "type": "string"
+                          },
+                          "is_holiday": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "is_weekend": {
+                            "type": "boolean"
+                          },
+                          "is_makeup_workday": {
+                            "type": "boolean"
+                          },
+                          "name_en": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "holiday_count_including_weekends": {
+                      "type": "integer"
+                    },
+                    "makeup_workdays": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "date",
+                          "is_holiday",
+                          "is_makeup_workday",
+                          "is_weekend",
+                          "name_en",
+                          "weekday"
+                        ],
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "weekday": {
+                            "type": "string"
+                          },
+                          "is_holiday": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "is_weekend": {
+                            "type": "boolean"
+                          },
+                          "is_makeup_workday": {
+                            "type": "boolean"
+                          },
+                          "name_en": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "data_complete": {
+                      "type": "boolean"
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Public holidays for a year",
+        "operationId": "getHolidays"
+      }
+    },
+    "/v1/holidays/check": {
+      "get": {
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "example": "2026-10-09",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "is_holiday / is_workday / name_en",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "data_complete",
+                    "data_status",
+                    "date",
+                    "is_holiday",
+                    "is_makeup_workday",
+                    "is_workday",
+                    "name_en",
+                    "weekday"
+                  ],
+                  "properties": {
+                    "date": {
+                      "type": "string"
+                    },
+                    "weekday": {
+                      "type": "string"
+                    },
+                    "is_holiday": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "is_workday": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "is_makeup_workday": {
+                      "type": "boolean"
+                    },
+                    "name_en": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "data_complete": {
+                      "type": "boolean"
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable — Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Is this date a holiday/workday in Taiwan?",
+        "operationId": "getHolidaysCheck"
+      }
+    },
+    "/v1/holidays/next": {
+      "get": {
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "example": "2026-12-11",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Next holiday",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "data_complete",
+                    "data_status",
+                    "from",
+                    "next_holiday"
+                  ],
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "next_holiday": {
+                      "type": "object",
+                      "required": [
+                        "date",
+                        "is_holiday",
+                        "is_makeup_workday",
+                        "is_weekend",
+                        "name_en",
+                        "weekday"
+                      ],
+                      "properties": {
+                        "date": {
+                          "type": "string"
+                        },
+                        "weekday": {
+                          "type": "string"
+                        },
+                        "is_holiday": {
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "is_weekend": {
+                          "type": "boolean"
+                        },
+                        "is_makeup_workday": {
+                          "type": "boolean"
+                        },
+                        "name_en": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "data_complete": {
+                      "type": "boolean"
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable — Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Next public holiday after a date",
+        "operationId": "getHolidaysNext"
+      }
+    },
+    "/v1/weather/cities": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "22 counties/cities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "cities"
+                  ],
+                  "properties": {
+                    "cities": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List supported cities",
+        "operationId": "getWeatherCities"
+      }
+    },
+    "/v1/weather/forecast": {
+      "get": {
+        "parameters": [
+          {
+            "name": "city",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "example": "Taipei",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Forecast periods: weather, rain probability, min/max °C",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "cache_status",
+                    "city_en",
+                    "city_zh",
+                    "data_status",
+                    "fetched_at",
+                    "forecast_periods"
+                  ],
+                  "properties": {
+                    "city_en": {
+                      "type": "string"
+                    },
+                    "city_zh": {
+                      "type": "string"
+                    },
+                    "forecast_periods": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "end",
+                          "max_temperature_c",
+                          "min_temperature_c",
+                          "precipitation_probability_percent",
+                          "start",
+                          "weather"
+                        ],
+                        "properties": {
+                          "start": {
+                            "type": "string"
+                          },
+                          "end": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "weather": {
+                            "type": "string"
+                          },
+                          "precipitation_probability_percent": {
+                            "type": "integer"
+                          },
+                          "min_temperature_c": {
+                            "type": "integer"
+                          },
+                          "max_temperature_c": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "cache_status": {
+                      "type": "string"
+                    },
+                    "fetched_at": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable — Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "36-hour forecast by city (English city names)",
+        "operationId": "getWeatherForecast"
+      }
+    },
+    "/v1/workdays/add": {
+      "get": {
+        "parameters": [
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "example": "2026-12-24",
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "example": 1,
+              "maximum": 365,
+              "minimum": -365,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "result date + weekday + days_off_skipped/holidays_skipped explanation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "data_complete",
+                    "data_status",
+                    "date",
+                    "days",
+                    "days_off_skipped",
+                    "holidays_skipped",
+                    "result",
+                    "result_is_workday",
+                    "result_weekday"
+                  ],
+                  "properties": {
+                    "date": {
+                      "type": "string"
+                    },
+                    "days": {
+                      "type": "integer"
+                    },
+                    "result": {
+                      "type": "string"
+                    },
+                    "result_weekday": {
+                      "type": "string"
+                    },
+                    "result_is_workday": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "data_complete": {
+                      "type": "boolean"
+                    },
+                    "attribution": {
+                      "type": "string"
+                    },
+                    "days_off_skipped": {
+                      "type": "integer",
+                      "description": "Non-workdays strictly between date and result (weekends + named holidays); start/result never counted, 0 when days=0"
+                    },
+                    "holidays_skipped": {
+                      "type": "array",
+                      "description": "Named holidays among the skipped days, chronological even for negative days",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "date",
+                          "name_en",
+                          "weekday"
+                        ],
+                        "properties": {
+                          "date": {
+                            "type": "string"
+                          },
+                          "weekday": {
+                            "type": "string"
+                          },
+                          "name_en": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "service_unavailable — Not configured / no usable data / outside authoritative coverage; check /v1/coverage. retryable=true means it may succeed later unchanged (e.g. after a calendar refresh), not retry immediately.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Add N working days to a date, with skipped-holiday explanation (negative = before; 0 = same date)",
+        "operationId": "getWorkdaysAdd"
+      }
+    },
+    "/v1/workdays/count": {
+      "get": {
+        "parameters": [
+          {
+            "name": "from",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "example": "2026-12-21",
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "example": "2026-12-27",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "workdays (null when a weekday's status is unknown), days_off, unknown_days, data_status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "calendar_days",
+                    "data_complete",
+                    "data_status",
+                    "days_off",
+                    "from",
+                    "known_workdays",
+                    "to",
+                    "unknown_days",
+                    "workdays"
+                  ],
+                  "properties": {
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    },
+                    "calendar_days": {
+                      "type": "integer"
+                    },
+                    "workdays": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "known_workdays": {
+                      "type": "integer"
+                    },
+                    "days_off": {
+                      "type": "integer"
+                    },
+                    "unknown_days": {
+                      "type": "integer"
+                    },
+                    "data_status": {
+                      "type": "string"
+                    },
+                    "data_complete": {
+                      "type": "boolean"
+                    },
+                    "attribution": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "invalid_request — Bad/missing input; fix the request, do not retry as-is.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "upstream_unavailable — Live upstream failed or returned unusable data; retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Count Taiwan working days in a date range (inclusive)",
+        "operationId": "getWorkdaysCount"
+      }
+    },
+    "/v1/coverage": {
+      "get": {
+        "summary": "Data coverage: authoritative holiday years, source versions, last refresh",
+        "responses": {
+          "200": {
+            "description": "authoritative_years + data_status_by_year (bundled/official_csv), weather/fx source + cache freshness; no secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attribution",
+                    "demo_mode",
+                    "endpoints",
+                    "fx",
+                    "generated_at",
+                    "holidays",
+                    "limits",
+                    "service",
+                    "timezone",
+                    "version",
+                    "weather"
+                  ],
+                  "properties": {
+                    "service": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "generated_at": {
+                      "type": "string"
+                    },
+                    "timezone": {
+                      "type": "string"
+                    },
+                    "demo_mode": {
+                      "type": "boolean"
+                    },
+                    "endpoints": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "holidays": {
+                      "type": "object",
+                      "required": [
+                        "authoritative_years",
+                        "bundled_calendar_version",
+                        "bundled_years",
+                        "cache_age_seconds",
+                        "data_status_by_year",
+                        "dataset",
+                        "last_refresh",
+                        "license",
+                        "official_csv_complete_years",
+                        "official_csv_configured",
+                        "official_csv_revision",
+                        "official_csv_status",
+                        "source"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "license": {
+                          "type": "string"
+                        },
+                        "bundled_years": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "bundled_calendar_version": {
+                          "type": "string"
+                        },
+                        "official_csv_configured": {
+                          "type": "boolean"
+                        },
+                        "official_csv_status": {
+                          "type": "string"
+                        },
+                        "official_csv_complete_years": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "official_csv_revision": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "authoritative_years": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "data_status_by_year": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "Map of authoritative year (string) to bundled/official_csv"
+                        },
+                        "last_refresh": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cache_age_seconds": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "weather": {
+                      "type": "object",
+                      "required": [
+                        "cache_age_seconds",
+                        "cache_ttl_seconds",
+                        "cities",
+                        "data_status",
+                        "dataset",
+                        "forecast",
+                        "last_refresh",
+                        "license",
+                        "source"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "license": {
+                          "type": "string"
+                        },
+                        "forecast": {
+                          "type": "string"
+                        },
+                        "cities": {
+                          "type": "integer"
+                        },
+                        "data_status": {
+                          "type": "string"
+                        },
+                        "cache_ttl_seconds": {
+                          "type": "integer"
+                        },
+                        "last_refresh": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cache_age_seconds": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "fx": {
+                      "type": "object",
+                      "required": [
+                        "cache_age_seconds",
+                        "cache_ttl_seconds",
+                        "cached_rate_date",
+                        "data_status",
+                        "dataset",
+                        "last_refresh",
+                        "license",
+                        "pair",
+                        "source",
+                        "stale_rejected_after_days"
+                      ],
+                      "properties": {
+                        "source": {
+                          "type": "string"
+                        },
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "license": {
+                          "type": "string"
+                        },
+                        "pair": {
+                          "type": "string"
+                        },
+                        "data_status": {
+                          "type": "string"
+                        },
+                        "cached_rate_date": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cache_ttl_seconds": {
+                          "type": "integer"
+                        },
+                        "stale_rejected_after_days": {
+                          "type": "integer"
+                        },
+                        "last_refresh": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cache_age_seconds": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      }
+                    },
+                    "limits": {
+                      "type": "object",
+                      "required": [
+                        "supported_year_range",
+                        "workdays_add_max_abs_days",
+                        "workdays_count_max_calendar_days"
+                      ],
+                      "properties": {
+                        "workdays_count_max_calendar_days": {
+                          "type": "integer"
+                        },
+                        "workdays_add_max_abs_days": {
+                          "type": "integer"
+                        },
+                        "supported_year_range": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "attribution": {
+                      "type": "object",
+                      "required": [
+                        "fx",
+                        "holidays",
+                        "weather"
+                      ],
+                      "properties": {
+                        "holidays": {
+                          "type": "string"
+                        },
+                        "weather": {
+                          "type": "string"
+                        },
+                        "fx": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "gateway_auth_required — Call through the RapidAPI gateway with a valid key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "internal_error — Unexpected server fault; details are not exposed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getCoverage"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "https://REPLACE-WITH-DEPLOYED-HOST"
+    }
+  ],
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "code",
+          "retryable"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "Human-readable message; do not branch on it."
+          },
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable code."
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Safe to retry later unchanged."
+          },
+          "data_status": {
+            "type": "string",
+            "enum": [
+              "unavailable"
+            ]
+          },
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  }
+}

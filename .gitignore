@@ -1,0 +1,18 @@
+# Secrets never enter Git history (Batch BM). Real values live only in
+# Render env vars / RapidAPI Studio / your shell environment.
+.env
+.env.*
+!.env.sample
+!examples/bruno/taiwan-open-data/.env.sample
+*.pem
+*.key
+*.p12
+credentials*.json
+*secret*.txt
+# Build artifacts / stale bundles: deploy from source, never from a zip.
+__pycache__/
+*.py[cod]
+*.zip
+.DS_Store
+# Internal-only notes (owner steps / kill criteria), not part of the repo.
+hosting-owner-steps-kill.md

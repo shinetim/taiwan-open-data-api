@@ -1,0 +1,888 @@
+{
+  "info": {
+    "_postman_id": "3e6b0000-559b-52aa-b6e5-219582cae235",
+    "name": "Taiwan Open Data API v1.2.1 — Holidays, Weather, USD/TWD",
+    "description": "Import, set rapidApiKey in the environment's Current value (secret type; never Initial/shared — shared collections and exports are how keys leak), then send ONE request at a time: running the whole collection costs ten requests of your plan quota. Start with '0 · Start here'. Cold start ~50 s: use a 90 s request timeout. Generated from api-manifest.json + openapi.json by tools/build_postman.py — do not hand-edit; full guide: examples/postman/README.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "1.2.1"
+  },
+  "auth": {
+    "type": "apikey",
+    "apikey": [
+      {
+        "key": "key",
+        "value": "X-RapidAPI-Key",
+        "type": "string"
+      },
+      {
+        "key": "value",
+        "value": "{{rapidApiKey}}",
+        "type": "string"
+      },
+      {
+        "key": "in",
+        "value": "header",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://taiwan-open-data-english-api.p.rapidapi.com",
+      "description": "RapidAPI gateway (not the origin)."
+    },
+    {
+      "key": "rapidApiKey",
+      "value": "",
+      "description": "EMPTY on purpose. Set it only as the environment Current value (secret). Never type a real key into this collection or an Initial/shared value."
+    }
+  ],
+  "item": [
+    {
+      "name": "0 · Start here",
+      "description": "Run coverage first, once a day, and cache it. It tells you which holiday years are authoritative before a batch discovers a gap.",
+      "item": [
+        {
+          "name": "Check coverage first  ·  GET /v1/coverage",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/coverage",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "coverage"
+              ],
+              "query": []
+            },
+            "description": "Data coverage: authoritative holiday years, source versions, last refresh.\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 403 gateway_auth_required, 500 internal_error. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1 · Holidays & workdays",
+      "description": "Official DGPA calendar. Unknown future years are flagged, never guessed.",
+      "item": [
+        {
+          "name": "Is this date a workday?  ·  GET /v1/holidays/check",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/holidays/check?date=2026-10-09",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "holidays",
+                "check"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2026-10-09",
+                  "description": "required",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Is this date a holiday/workday in Taiwan?.\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        },
+        {
+          "name": "List holidays for a year  ·  GET /v1/holidays",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/holidays",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "holidays"
+              ],
+              "query": [
+                {
+                  "key": "year",
+                  "value": "2026",
+                  "description": "optional",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Public holidays for a year.\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        },
+        {
+          "name": "Next holiday after a date  ·  GET /v1/holidays/next",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/holidays/next",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "holidays",
+                "next"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-11",
+                  "description": "optional",
+                  "disabled": true
+                }
+              ]
+            },
+            "description": "Next public holiday after a date.\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        },
+        {
+          "name": "Count workdays in a range  ·  GET /v1/workdays/count",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/workdays/count?from=2026-12-21&to=2026-12-27",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "workdays",
+                "count"
+              ],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-12-21",
+                  "description": "required",
+                  "disabled": false
+                },
+                {
+                  "key": "to",
+                  "value": "2026-12-27",
+                  "description": "required",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Count Taiwan working days in a date range (inclusive).\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        },
+        {
+          "name": "Add N workdays to a date  ·  GET /v1/workdays/add",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/workdays/add?date=2026-12-24&days=1",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "workdays",
+                "add"
+              ],
+              "query": [
+                {
+                  "key": "date",
+                  "value": "2026-12-24",
+                  "description": "required",
+                  "disabled": false
+                },
+                {
+                  "key": "days",
+                  "value": "1",
+                  "description": "optional; -365..365",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Add N working days to a date, with skipped-holiday explanation (negative = before; 0 = same date).\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2 · Weather",
+      "description": "CWA 36-hour forecast, English city names; description text stays Chinese.",
+      "item": [
+        {
+          "name": "List supported cities  ·  GET /v1/weather/cities",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/weather/cities",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "weather",
+                "cities"
+              ],
+              "query": []
+            },
+            "description": "List supported cities.\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 403 gateway_auth_required, 500 internal_error. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        },
+        {
+          "name": "36-hour forecast by city  ·  GET /v1/weather/forecast",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/weather/forecast?city=Taipei",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "weather",
+                "forecast"
+              ],
+              "query": [
+                {
+                  "key": "city",
+                  "value": "Taipei",
+                  "description": "optional",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "36-hour forecast by city (English city names).\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3 · USD/TWD",
+      "description": "CBC daily closing rate. Check data_status/fetched_at for freshness.",
+      "item": [
+        {
+          "name": "Daily USD/TWD closing rate  ·  GET /v1/fx/usd-twd",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/fx/usd-twd",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "fx",
+                "usd-twd"
+              ],
+              "query": []
+            },
+            "description": "CBC daily official USD/TWD closing rate (check rate date and freshness/status fields).\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        },
+        {
+          "name": "Convert USD <-> TWD  ·  GET /v1/fx/convert",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Quota guard: refuse to send a request that cannot succeed.",
+                  "// An empty key would still reach the gateway and can count on your plan.",
+                  "const key = pm.variables.get(\"rapidApiKey\");",
+                  "if (!key || !String(key).trim()) {",
+                  "  console.error(\"rapidApiKey is empty — set it as the environment Current \" +",
+                  "    \"value only (secret type, never Initial/shared). See examples/postman/README.md.\");",
+                  "  if (pm.execution && typeof pm.execution.skipRequest === \"function\") {",
+                  "    pm.execution.skipRequest();",
+                  "  } else {",
+                  "    throw new Error(\"rapidApiKey is empty; request not sent by this guard \" +",
+                  "      \"where the client honours it — verify in your Postman version.\");",
+                  "  }",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Batch Z: name the failure instead of a bare red test. Sends nothing.",
+                  "const body = (() => { try { return pm.response.json(); } catch (e) { return null; } })();",
+                  "pm.test(\"response is JSON\", () => pm.expect(body, \"non-JSON body\").to.be.an(\"object\"));",
+                  "// Normal examples must SUCCEED: a well-shaped error is still a failure",
+                  "// here, otherwise all ten endpoints could be down with green tests.",
+                  "pm.test(\"example succeeds (HTTP 200)\", () =>",
+                  "  pm.expect(pm.response.code, \"status\").to.eql(200));",
+                  "if (pm.response.code === 200) {",
+                  "  pm.test(\"200 carries attribution\", () =>",
+                  "    pm.expect(body.attribution, \"attribution\").to.be.a(\"string\").and.not.empty);",
+                  "} else if (body && typeof body.code === \"string\" && typeof body.retryable === \"boolean\") {",
+                  "  console.log(\"Application error\", pm.response.code, body.code,",
+                  "    \"retryable=\" + body.retryable,",
+                  "    \"— branch on code, do not auto-retry; see docs/quickstart.md Errors.\");",
+                  "} else {",
+                  "  console.log(\"Non-application error (likely RapidAPI gateway/auth/quota):\",",
+                  "    pm.response.code, \"— check key, plan and gateway URL first.\");",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/v1/fx/convert?amount=100&from=USD&to=TWD",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "v1",
+                "fx",
+                "convert"
+              ],
+              "query": [
+                {
+                  "key": "amount",
+                  "value": "100",
+                  "description": "required",
+                  "disabled": false
+                },
+                {
+                  "key": "from",
+                  "value": "USD",
+                  "description": "optional; one of USD, TWD",
+                  "disabled": false
+                },
+                {
+                  "key": "to",
+                  "value": "TWD",
+                  "description": "optional; one of USD, TWD",
+                  "disabled": false
+                }
+              ]
+            },
+            "description": "Convert USD<->TWD at official rate.\n\nOne request = one unit of your RapidAPI quota. First call after idle can take ~50 s (cold start): set Postman's request timeout to 90 s and retry once by hand after a timeout, never in a loop.\n\nErrors this endpoint can return: 400 invalid_request, 403 gateway_auth_required, 500 internal_error, 502 upstream_unavailable, 503 service_unavailable. Branch on status + code; retryable=true means later, not immediately."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

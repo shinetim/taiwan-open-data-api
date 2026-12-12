@@ -1,0 +1,579 @@
+{
+  "service": "taiwan-open-data-api",
+  "version": "1.2.1",
+  "baseline": {
+    "deployed_provisional": "auth/exchange-rate fix + direct-access blocking on the initial surface (batch BL; verify /health live before quoting)",
+    "local_unreleased": [
+      "1.1.0 coverage",
+      "1.2.0 error shape",
+      "1.2.1 attribution/docs"
+    ],
+    "stale_zip_baseline": "taiwan-open-data-api.zip (Dec 10, pre-coverage); changed/new lists below are vs that zip, NOT vs the deployed fix -- no local git history exists to diff against the deployed commit, so the parent records the live commit/deploy id at deploy time (docs/RELEASE.md)"
+  },
+  "changed_vs_stale_zip": [
+    "README.md",
+    "app/main.py",
+    "openapi.json"
+  ],
+  "new_vs_stale_zip": [
+    ".dockerignore",
+    ".gitignore",
+    "api-manifest.json",
+    "docs/CHANGELOG.md",
+    "docs/RELEASE.md",
+    "docs/caching.md",
+    "docs/cookbook.md",
+    "docs/observability-and-debugging.md",
+    "docs/public-changelog.md",
+    "docs/quickstart.md",
+    "docs/rate-limits-and-quota.md",
+    "docs/security-and-key-handling.md",
+    "docs/status-and-support.md",
+    "docs/versioning-and-deprecation.md",
+    "docs/webhooks-and-polling.md",
+    "examples/README.md",
+    "examples/bruno/README.md",
+    "examples/bruno/taiwan-open-data/.env.sample",
+    "examples/bruno/taiwan-open-data/.gitignore",
+    "examples/bruno/taiwan-open-data/0-start-here/check-coverage-first.bru",
+    "examples/bruno/taiwan-open-data/0-start-here/folder.bru",
+    "examples/bruno/taiwan-open-data/1-holidays-workdays/add-n-workdays-to-a-date.bru",
+    "examples/bruno/taiwan-open-data/1-holidays-workdays/count-workdays-in-a-range.bru",
+    "examples/bruno/taiwan-open-data/1-holidays-workdays/folder.bru",
+    "examples/bruno/taiwan-open-data/1-holidays-workdays/is-this-date-a-workday.bru",
+    "examples/bruno/taiwan-open-data/1-holidays-workdays/list-holidays-for-a-year.bru",
+    "examples/bruno/taiwan-open-data/1-holidays-workdays/next-holiday-after-a-date.bru",
+    "examples/bruno/taiwan-open-data/2-weather/36-hour-forecast-by-city.bru",
+    "examples/bruno/taiwan-open-data/2-weather/folder.bru",
+    "examples/bruno/taiwan-open-data/2-weather/list-supported-cities.bru",
+    "examples/bruno/taiwan-open-data/3-usd-twd/convert-usd-twd.bru",
+    "examples/bruno/taiwan-open-data/3-usd-twd/daily-usd-twd-closing-rate.bru",
+    "examples/bruno/taiwan-open-data/3-usd-twd/folder.bru",
+    "examples/bruno/taiwan-open-data/bruno.json",
+    "examples/bruno/taiwan-open-data/environments/rapidapi.bru",
+    "examples/cookbook/delivery-promise.mjs",
+    "examples/cookbook/delivery_promise.py",
+    "examples/cookbook/fx-invoice-snapshot.mjs",
+    "examples/cookbook/fx_invoice_snapshot.py",
+    "examples/cookbook/holiday-calendar-sync.mjs",
+    "examples/cookbook/holiday_calendar_sync.py",
+    "examples/cookbook/quota-budgeting.mjs",
+    "examples/cookbook/quota_budgeting.py",
+    "examples/cookbook/weather-scheduling.mjs",
+    "examples/cookbook/weather_scheduling.py",
+    "examples/coverage_first_client.py",
+    "examples/insomnia/README.md",
+    "examples/insomnia/taiwan-open-data.insomnia.json",
+    "examples/polling_change_detector.py",
+    "examples/postman/README.md",
+    "examples/postman/taiwan-open-data.postman_collection.json",
+    "examples/postman/taiwan-open-data.postman_environment.json",
+    "examples/redact_for_logs.py",
+    "examples/sdk/taiwan-open-data.mjs",
+    "examples/sdk/taiwan_open_data.py",
+    "examples/sdk/test_sdk.mjs",
+    "examples/structured_log.py",
+    "examples/version_guard.py",
+    "fixtures/cbc_rate.json",
+    "fixtures/cwa_forecast.json",
+    "listing-copy.md",
+    "tests/__init__.py",
+    "tests/test_api.py",
+    "tests/test_caching_guide.py",
+    "tests/test_changelog_status.py",
+    "tests/test_cookbook.py",
+    "tests/test_docs_drift.py",
+    "tests/test_docs_examples.py",
+    "tests/test_example_shapes.py",
+    "tests/test_failure_contract.py",
+    "tests/test_insomnia_bruno.py",
+    "tests/test_observability_guide.py",
+    "tests/test_polling_guide.py",
+    "tests/test_postman_collection.py",
+    "tests/test_rate_limit_guide.py",
+    "tests/test_sdk_examples.py",
+    "tests/test_security_guide.py",
+    "tests/test_versioning_guide.py",
+    "tools/build_deploy_manifest.py",
+    "tools/build_insomnia_bruno.py",
+    "tools/build_manifest.py",
+    "tools/build_postman.py",
+    "tools/check_docs_drift.py",
+    "tools/postdeploy_smoke.py",
+    "tools/predeploy_gate.py",
+    "tools/secret_scan.py"
+  ],
+  "excluded_from_commit": {
+    "taiwan-open-data-api.zip": "stale Dec-10 bundle; deploy from source",
+    "hosting-owner-steps-kill.md": "internal owner notes, not repo content",
+    "deploy-manifest.json": "commit it too; excluded only from its own hash list"
+  },
+  "env_vars_required_names_only": [
+    "RAPIDAPI_PROXY_SECRET",
+    "CWA_API_KEY",
+    "HOLIDAY_CSV_URL",
+    "PORT"
+  ],
+  "commit_ready_files": [
+    {
+      "path": ".dockerignore",
+      "bytes": 287,
+      "sha256": "f43e6b34d3ade903d6c3fcdceb22c7cc771c8d86803306a67e39595b803ca3a8"
+    },
+    {
+      "path": ".gitignore",
+      "bytes": 467,
+      "sha256": "f6e5c462847b0adbe00afbe15f1e5628b94888adeb2081bbe639701c34929840"
+    },
+    {
+      "path": "Dockerfile",
+      "bytes": 135,
+      "sha256": "61199d87f2b646965294ea0895a20c73544395dc87e7a52ccfba8f423f04f86b"
+    },
+    {
+      "path": "README.md",
+      "bytes": 4637,
+      "sha256": "f651d893a1ecdf378eb81a2ffbe73bf941b507af0cca38452405e6897e248b56"
+    },
+    {
+      "path": "api-manifest.json",
+      "bytes": 6741,
+      "sha256": "c1c753cc8109605e224b45859bcc481edd72be5d700b21ac682300ac13883fa4"
+    },
+    {
+      "path": "app/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "app/main.py",
+      "bytes": 72475,
+      "sha256": "06f53568faf8e804e2f92905469dacbed61744bc581782092fe8d0269ecdcb75"
+    },
+    {
+      "path": "docs/CHANGELOG.md",
+      "bytes": 6843,
+      "sha256": "d09439e590b79078304cc2766b65744483d64224bf8da0863117a8a95c0b92f7"
+    },
+    {
+      "path": "docs/RELEASE.md",
+      "bytes": 4445,
+      "sha256": "1fee83fea59eb0a1d9bad7caa6b5dfd16d51b8c80e05ba7b8b969f14e7367f35"
+    },
+    {
+      "path": "docs/caching.md",
+      "bytes": 7099,
+      "sha256": "986f277681d8286064cfadc4eaaf0606ef565a462a2dee46ff1d8359d3653eab"
+    },
+    {
+      "path": "docs/cookbook.md",
+      "bytes": 7025,
+      "sha256": "7675dc1681f5c7e6af5aef85a12ab4563e22a7e45e11f26772c01c2e391b9f38"
+    },
+    {
+      "path": "docs/observability-and-debugging.md",
+      "bytes": 8224,
+      "sha256": "9ff89bb3078241d636973867c036eb7ac512f4cd55dd77ec306a87d0c71e3862"
+    },
+    {
+      "path": "docs/public-changelog.md",
+      "bytes": 5363,
+      "sha256": "fbc3344aa6ffc14d92f3946b26c9caa416a6e2179e7ee0ffa906ab8a3763ba82"
+    },
+    {
+      "path": "docs/quickstart.md",
+      "bytes": 12312,
+      "sha256": "48938d3b45a9620eac5ae12126c3442fd5d26b34f54a64b98b37dd4d7cccabdb"
+    },
+    {
+      "path": "docs/rate-limits-and-quota.md",
+      "bytes": 7237,
+      "sha256": "00c772eb1b49347bff0bc0e2278c9a288b74221820110d8b282c6a1989bcf0a1"
+    },
+    {
+      "path": "docs/security-and-key-handling.md",
+      "bytes": 6482,
+      "sha256": "552d922268913351d47688b93e83f218dfc5486ee9fa53db551e50eb23e6831f"
+    },
+    {
+      "path": "docs/status-and-support.md",
+      "bytes": 10095,
+      "sha256": "cadd363f798d5955f13378592c6afc44edc1c0aaa0047c2c651ef2fa5fe61479"
+    },
+    {
+      "path": "docs/versioning-and-deprecation.md",
+      "bytes": 6655,
+      "sha256": "6888bc1ef77efafab3f72db4817917f7f1397c5e25497b7989d39f3efd2b4d80"
+    },
+    {
+      "path": "docs/webhooks-and-polling.md",
+      "bytes": 6322,
+      "sha256": "7d3b01696c98bc7915a607cc55d6a94894c37b065878c8636350ce2807e4c807"
+    },
+    {
+      "path": "examples/README.md",
+      "bytes": 7223,
+      "sha256": "2cb7e2ec870418fc1e612722d1fd642b8e04fac7e76a0572f468fe25fdd1174b"
+    },
+    {
+      "path": "examples/bruno/README.md",
+      "bytes": 3081,
+      "sha256": "607fee5de37a09862bfbd5635bf5898e4025a9bfc7247ed3607fe7d3293a1032"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/.env.sample",
+      "bytes": 239,
+      "sha256": "cedbf293da65a2af734aee60e7646fd42b28f60a2808983da2b1b80b5e4ccffa"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/.gitignore",
+      "bytes": 90,
+      "sha256": "15b06343e0040985bce50c010a9b6288d7ff15942e3a1ba03ecfc017bf0bd03d"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/0-start-here/check-coverage-first.bru",
+      "bytes": 1475,
+      "sha256": "8908c47b28d6a1a940818bcc9bd6d65eecbbaeefa2da226b9e79fa8768f9c8bc"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/0-start-here/folder.bru",
+      "bytes": 457,
+      "sha256": "aa441ac4e040c0eb512811ef7d988e42c94b03fa27dfd4d23767adc84dcd2e34"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/1-holidays-workdays/add-n-workdays-to-a-date.bru",
+      "bytes": 1630,
+      "sha256": "fd1cb14e71d70333656fa39d27237c5d622b722e7edc65ed3ce028a55f42ef10"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/1-holidays-workdays/count-workdays-in-a-range.bru",
+      "bytes": 1573,
+      "sha256": "1f031df113013901a65bd5b06a98fe97ca053336b8b38ee1a0ef14e309740980"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/1-holidays-workdays/folder.bru",
+      "bytes": 410,
+      "sha256": "98014ec4497cb5f6f569f8bb229e080694651b48b72aba5ca62d92ae5ac61660"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/1-holidays-workdays/is-this-date-a-workday.bru",
+      "bytes": 1567,
+      "sha256": "33b06e7a0d85e17488274667e5530abab81a1aa0dba2a9254adf902e455a43f1"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/1-holidays-workdays/list-holidays-for-a-year.bru",
+      "bytes": 1511,
+      "sha256": "9d5b0cbe0a0d763fd143fc32a4ba4d4bc54d7cd91cb5933d21fd3121fdbb6420"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/1-holidays-workdays/next-holiday-after-a-date.bru",
+      "bytes": 1559,
+      "sha256": "92c3500c7171129ce10e9039ca133db689b6ec29db5e69bcd4b7c3005f6c25a0"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/2-weather/36-hour-forecast-by-city.bru",
+      "bytes": 1572,
+      "sha256": "72332fafce7183dff27edb78548dda9a53a6356d7dda622d9c4458c7cfe6d4db"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/2-weather/folder.bru",
+      "bytes": 399,
+      "sha256": "5f14be7059185b2c3c9dc90e5912e7effcdc26707fad6c239feaedf9ddac6916"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/2-weather/list-supported-cities.bru",
+      "bytes": 1436,
+      "sha256": "383ab31bcc1c81ac936f32336a239ea3e43f7b0e045538c4594109b5d08dd2b5"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/3-usd-twd/convert-usd-twd.bru",
+      "bytes": 1566,
+      "sha256": "d2993d00b220ba60b27cd79251072adca1bfeec11c0ea3d11d974a8396ff1b7a"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/3-usd-twd/daily-usd-twd-closing-rate.bru",
+      "bytes": 1548,
+      "sha256": "84b7fc5555643dcbfe1fec0a7460cc98f1bda6e2b3cbf40f3d0ecdee41de4638"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/3-usd-twd/folder.bru",
+      "bytes": 393,
+      "sha256": "7f7c6fd3522b651502220c461a8bac88724a091935ee28862d345ada5d3190bb"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/bruno.json",
+      "bytes": 136,
+      "sha256": "63a42a1a075f66ca2f05ee1a0295f31c89f10940607179950214d20de649a788"
+    },
+    {
+      "path": "examples/bruno/taiwan-open-data/environments/rapidapi.bru",
+      "bytes": 103,
+      "sha256": "23dbe01a076c1c590cc9ea9d9b64f6d855b2e6fe775091756bcdeed783a6be01"
+    },
+    {
+      "path": "examples/cookbook/delivery-promise.mjs",
+      "bytes": 2270,
+      "sha256": "e3c5de4d992c1293c33a687bdba2b8e1a7c7a6f394c5784ea38b54d5812476fc"
+    },
+    {
+      "path": "examples/cookbook/delivery_promise.py",
+      "bytes": 2756,
+      "sha256": "1488816bfea7ac9432d09d201311d27a0f8c6b79007bcb8921ec9a30e1aafc90"
+    },
+    {
+      "path": "examples/cookbook/fx-invoice-snapshot.mjs",
+      "bytes": 3344,
+      "sha256": "4495ecc608bd7e3ae3be373e67e60d3b49f95262590107f8fcd5193f5df93617"
+    },
+    {
+      "path": "examples/cookbook/fx_invoice_snapshot.py",
+      "bytes": 3144,
+      "sha256": "2d5868ae576e0bb6d279112a77acb31ab1b3919ced0b6b234f10457fa1d721eb"
+    },
+    {
+      "path": "examples/cookbook/holiday-calendar-sync.mjs",
+      "bytes": 3898,
+      "sha256": "5f3f638d5a38371d57ba800ad7d642fd69bce8d1ee9d8205f2dab9f470dde630"
+    },
+    {
+      "path": "examples/cookbook/holiday_calendar_sync.py",
+      "bytes": 4868,
+      "sha256": "fac286e6cc626d3680a070900d47d88c714e03f1b781294fd6545992e1623766"
+    },
+    {
+      "path": "examples/cookbook/quota-budgeting.mjs",
+      "bytes": 2875,
+      "sha256": "d3c7f97f1b85d2589706bc7e04776187ff36286393e0a99b59410e3e8ea3ada2"
+    },
+    {
+      "path": "examples/cookbook/quota_budgeting.py",
+      "bytes": 3205,
+      "sha256": "786bfb149520620cc253124f5a067d873553a110de299c80287964dfb0fc74d8"
+    },
+    {
+      "path": "examples/cookbook/weather-scheduling.mjs",
+      "bytes": 2716,
+      "sha256": "0262c328f12667e1846df24e45d17fba722c2ac4b2104737201971a8c7810894"
+    },
+    {
+      "path": "examples/cookbook/weather_scheduling.py",
+      "bytes": 3473,
+      "sha256": "c1e7d3cf4d15bad1adda48bef8b32ce2d6dd326f796e0a4e7d95a1347b1ddf32"
+    },
+    {
+      "path": "examples/coverage_first_client.py",
+      "bytes": 3989,
+      "sha256": "7fa3db51e0a610f2f3bf45c6749d53a0824526197f429a62a34e3fbd0aef01db"
+    },
+    {
+      "path": "examples/insomnia/README.md",
+      "bytes": 2616,
+      "sha256": "bc9843f81b428b0808da68ffc18eccde8729e9769644566c2535bd046e430b15"
+    },
+    {
+      "path": "examples/insomnia/taiwan-open-data.insomnia.json",
+      "bytes": 18897,
+      "sha256": "42cb071f213fa34d15bec17834551661ab1116f37a8b441085a312ec0c1d9402"
+    },
+    {
+      "path": "examples/polling_change_detector.py",
+      "bytes": 2866,
+      "sha256": "044d1557e253d507e0f5c4a9e055da3c263b0e9ec31e47c57235fb414cddd2d4"
+    },
+    {
+      "path": "examples/postman/README.md",
+      "bytes": 3020,
+      "sha256": "8172ced2cada55de86eee3e9bc6631ae3afee45fa44b3fc85b7672d53062d220"
+    },
+    {
+      "path": "examples/postman/taiwan-open-data.postman_collection.json",
+      "bytes": 43995,
+      "sha256": "bbe295931dbbf14d4fb659ba5c840e18c81f5b6c8a19dc7636eb751a6eca7441"
+    },
+    {
+      "path": "examples/postman/taiwan-open-data.postman_environment.json",
+      "bytes": 443,
+      "sha256": "95f7cd26a82572d20a7aad41ee7d51ca77abe7d47e738d0a63711aa7550161fe"
+    },
+    {
+      "path": "examples/redact_for_logs.py",
+      "bytes": 2983,
+      "sha256": "d922a0bb6bdf799124c3794c18558eeba0adde4be2e8113f3220c7afa4ab847c"
+    },
+    {
+      "path": "examples/sdk/taiwan-open-data.mjs",
+      "bytes": 10614,
+      "sha256": "bb050eecfd9f8acdce0025d42fd0cbe6512bceeb7226f75ef61a28d8b0accd48"
+    },
+    {
+      "path": "examples/sdk/taiwan_open_data.py",
+      "bytes": 13702,
+      "sha256": "b66bc1eb6b8a89f4cf56668d6c2fc938c6d7d42e47321871aad6f41094e24d5f"
+    },
+    {
+      "path": "examples/sdk/test_sdk.mjs",
+      "bytes": 5067,
+      "sha256": "9c909b1f0fa87e6b8c2101963c0962e2224c52f3b1a0f67161a80bc3cb8ec526"
+    },
+    {
+      "path": "examples/structured_log.py",
+      "bytes": 7085,
+      "sha256": "273490ffbb7ca894150fa4714d5b94cd84e7b11bcc210507e5569fdb28200cbf"
+    },
+    {
+      "path": "examples/version_guard.py",
+      "bytes": 2913,
+      "sha256": "28e9596bb984015b0ba4e13b996d93346012b1d6ca099f219521e82560a52bbf"
+    },
+    {
+      "path": "fixtures/cbc_rate.json",
+      "bytes": 103,
+      "sha256": "4d8744e147f340055be5140c3fbfd84f14592f8ebc25eb722c06aec329506ec3"
+    },
+    {
+      "path": "fixtures/cwa_forecast.json",
+      "bytes": 1053,
+      "sha256": "4c2e1ff15f5a69860482ce352ef7d6513625cdc8ef1d34f2b329fa4e7260935f"
+    },
+    {
+      "path": "listing-copy.md",
+      "bytes": 12815,
+      "sha256": "f7fb4a33ff8c7d72505709e37f2ed3d131fdb2b0aff6d659c97cf6ae72c54d73"
+    },
+    {
+      "path": "openapi.json",
+      "bytes": 49982,
+      "sha256": "31656c021e8b5f99fef47f7139f34f9fec704d5d0355756a7663e56f793c8946"
+    },
+    {
+      "path": "render.yaml",
+      "bytes": 346,
+      "sha256": "cb973b30d273dd4bd3f7e5fe505074c1c9b580179405b3e8b9b90a5c23416e35"
+    },
+    {
+      "path": "tests/__init__.py",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "tests/test_api.py",
+      "bytes": 56939,
+      "sha256": "4ec215ed4b08224d24a89091e57c473c2e3cb7ae163a6d71677a80f567fc6d18"
+    },
+    {
+      "path": "tests/test_caching_guide.py",
+      "bytes": 4068,
+      "sha256": "139aabbc758aa2f210fad54ae4f8c2d749c581c5c47498bcc0a284434bbfb57e"
+    },
+    {
+      "path": "tests/test_changelog_status.py",
+      "bytes": 2668,
+      "sha256": "ed648a43575955c0ffc620f57057991551ad98b9a8474aad5a4e5fade709990a"
+    },
+    {
+      "path": "tests/test_cookbook.py",
+      "bytes": 8558,
+      "sha256": "16daeea41ee295d90960ac5d35b25821a8781af50d0ee385ebf4a03c37b1ab1f"
+    },
+    {
+      "path": "tests/test_docs_drift.py",
+      "bytes": 3811,
+      "sha256": "3ac07ccd7971be345bc28c5b8f53975f21d2090f0eea242e65af19f3a9239e8b"
+    },
+    {
+      "path": "tests/test_docs_examples.py",
+      "bytes": 1147,
+      "sha256": "7b66299a5ae17c8bf057e066943d0c63d892d3abf7fe0ba242a81c0df90e9816"
+    },
+    {
+      "path": "tests/test_example_shapes.py",
+      "bytes": 10274,
+      "sha256": "59bc3f4356e576ab6787393cd076bdd19f88c0f1f953f5678726fac59bc880ce"
+    },
+    {
+      "path": "tests/test_failure_contract.py",
+      "bytes": 6336,
+      "sha256": "bfd352330f00c3aa3250b146870c5ac2e71d59034518e3d4b24d007e9f5518f6"
+    },
+    {
+      "path": "tests/test_insomnia_bruno.py",
+      "bytes": 4830,
+      "sha256": "eb0d7eabbb9c22bc13edb44ff78712db4aa2dd29a62084cb83d3bef202a81aef"
+    },
+    {
+      "path": "tests/test_observability_guide.py",
+      "bytes": 4521,
+      "sha256": "f671a117eaa733dc1b005d706c89548b16e76e4568dcf8fca31d4f4f54a3c2be"
+    },
+    {
+      "path": "tests/test_polling_guide.py",
+      "bytes": 3229,
+      "sha256": "214fc7043286fa24cb24643bc7d0a92cb941253bac06f9a0b8e49b1319a40b6a"
+    },
+    {
+      "path": "tests/test_postman_collection.py",
+      "bytes": 4750,
+      "sha256": "30b1088df5c6b5e849779e7e2f5e7cd7397ec17c2e08b3cf48433e93ba59bfbf"
+    },
+    {
+      "path": "tests/test_rate_limit_guide.py",
+      "bytes": 2455,
+      "sha256": "1e9f3de50efe833d833ea0c3649987de029922c11d351346e0b1069a233df394"
+    },
+    {
+      "path": "tests/test_sdk_examples.py",
+      "bytes": 9024,
+      "sha256": "4fedd8f14d31967b7b31bf879089311215499e72e6d376a064f2e37685d3b20f"
+    },
+    {
+      "path": "tests/test_security_guide.py",
+      "bytes": 3568,
+      "sha256": "5a8f2a19e2a5840cfe2528e55372c1aec24cd220ab8e8ec5683abb36253c123c"
+    },
+    {
+      "path": "tests/test_versioning_guide.py",
+      "bytes": 3234,
+      "sha256": "388074022d9820fb7763b11a61093ec57cd7656a4c47f6410897c89068ffce6e"
+    },
+    {
+      "path": "tools/build_deploy_manifest.py",
+      "bytes": 5231,
+      "sha256": "2b0cffe3b5b1635e91b26fe05d9ccf507e8601b990d701735543e199c9dbdc9b"
+    },
+    {
+      "path": "tools/build_insomnia_bruno.py",
+      "bytes": 10920,
+      "sha256": "6c9a08c3ffdd7d74d074fdcc0ccbad477ccac336eddf4a9fc3858acc93b4e5e1"
+    },
+    {
+      "path": "tools/build_manifest.py",
+      "bytes": 5114,
+      "sha256": "4de082876bb630bc3007661449662fc48186606d97479c03988264f7de73cf9d"
+    },
+    {
+      "path": "tools/build_postman.py",
+      "bytes": 10471,
+      "sha256": "cc8588438354b9a057762d847b8c2c9c37fdc94f14d584026c1195d99856cdcf"
+    },
+    {
+      "path": "tools/check_docs_drift.py",
+      "bytes": 18049,
+      "sha256": "41e1f471f9389892482805d46250d1295d719701b22a591af42a10e88b92e746"
+    },
+    {
+      "path": "tools/postdeploy_smoke.py",
+      "bytes": 7694,
+      "sha256": "58114ff036e1a28dbcf899e3891594c44105dadab06365b7cedb1afb162d9ad4"
+    },
+    {
+      "path": "tools/predeploy_gate.py",
+      "bytes": 5778,
+      "sha256": "8850c20c82516fa62366e6d275f46486a721a85ecdfadf38614a41267a883de8"
+    },
+    {
+      "path": "tools/secret_scan.py",
+      "bytes": 4227,
+      "sha256": "718a683a781092c840560b33f78424b5667b3baaab50f3a59b1fd8465fff2f45"
+    }
+  ]
+}
